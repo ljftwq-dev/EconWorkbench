@@ -7,3 +7,5 @@ dist/
 examples/design_demo/lint_*.md
 
 examples/pipeline_demo/smoke_wd/
+
+.pytest_cache/

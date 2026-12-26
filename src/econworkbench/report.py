@@ -2,7 +2,10 @@
 """
 report.py — EconWorkbench report module: results CSV -> journal-ready three-line tables
 Input : one or more crosscheck-contract CSVs (columns: term,estimate,se,pvalue)
-Output: LaTeX (booktabs three-line), Word (docx three-line), PNG preview
+Output: LaTeX (booktabs three-line), Word (docx three-line), PNG preview.
+       Written next to --out (default "table"); a missing --out directory is created.
+Exit code 0 = written. Heavy deps (python-docx / matplotlib) are imported lazily per format —
+install econworkbench[report]; --format tex is pure stdlib.
 """
 import sys, os, csv, argparse
 
@@ -43,6 +46,7 @@ def main(argv=None):
     models = []
     for p in args.csvs:
         models.append((os.path.splitext(os.path.basename(p))[0], load(p)))
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)  # --out may name a new directory
     terms = [t for t, *_ in models[0][1]]
     d = args.decimals
     fmts = args.format.split(",")

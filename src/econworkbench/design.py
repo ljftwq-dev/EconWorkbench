@@ -5,7 +5,10 @@ Lint research-design choices BEFORE interpreting estimates.
 Rules (deterministic, interpretable — a linter, not a black-box score):
   CLUSTER  — few clusters (<30 FLAG, 30-49 WARN) -> wild cluster bootstrap
   STAGGER  — TWFE under staggered adoption -> Callaway-Sant'Anna / Sun-Abraham
-  PRETREND — event-study pre-coefficients individually / jointly significant
+  PRETREND — event-study pre-coefficients individually significant, or a diagonal
+             "joint" statistic above its chi2 critical value (sum of squared
+             t-ratios; covariances between pre-coefficients are NOT used — it is
+             only a prompt to run the estimator's own joint Wald test), or monotone drift
 Inputs: --script (.do/.R/.py, static scan) and/or --results events.csv
         (columns: term,estimate,se,pvalue) plus --n-clusters / --treatment.
 Exit code 0 = no FLAG (WARN allowed), 1 = FLAG found (gate-able in CI/SDD).
@@ -116,6 +119,8 @@ _CHI2_95 = [3.841, 5.991, 7.815, 9.488, 11.070, 12.592, 14.067, 15.507,
 
 
 def chi2_95(df):
+    if df < 1:
+        raise ValueError("df must be >= 1")
     if df <= 15:
         return _CHI2_95[df - 1]
     z = 1.6449
@@ -172,10 +177,13 @@ def rule_pretrend(path, custom_pattern, lines):
     crit = chi2_95(len(pre))
     if W > crit:
         lines.append(finding("FLAG", "PRETREND",
-            f"joint pre-trend Wald chi2 = {W:.2f} > 95% critical {crit:.2f} (df={len(pre)}) — "
+            f"pre-trend chi2 (diagonal) = {W:.2f} > 95% critical {crit:.2f} (df={len(pre)}) — "
+            "sum of squared t-ratios, covariances between pre-coefficients ignored; "
             "parallel trends rejected",
-            "Rambachan & Roth (2023) sensitivity analysis; re-examine the identifying assumption",
-            "Roth (2022), AER: Insights 4(3)"))
+            "confirm with the estimator's own joint Wald test on the pre-period coefficients "
+            "(it uses the full covariance matrix); then Rambachan-Roth (2023) sensitivity "
+            "analysis; re-examine the identifying assumption",
+            "Roth (2022), AER: Insights 4(3); Rambachan & Roth (2023), Rev. Econ. Stud. 90(5)"))
         flagged = True
     run, best = 1, 1
     for i in range(1, len(pre)):
@@ -194,7 +202,7 @@ def rule_pretrend(path, custom_pattern, lines):
     if not flagged:
         lines.append(finding("OK", "PRETREND",
             f"{len(pre)} pre-period coefficients: none individually significant, "
-            f"joint Wald chi2 = {W:.2f} <= {crit:.2f}",
+            f"pre-trend chi2 (diagonal) = {W:.2f} <= {crit:.2f}",
             "power caveat: failing to reject != parallel trends hold",
             "Roth (2022), AER: Insights 4(3)"))
 
@@ -265,6 +273,7 @@ def main(argv=None):
 
     md = [f"# EconWorkbench design lint", "", f"`{header}`", "", "```", report, "```"]
     if args.out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)  # --out may name a new directory
         with open(args.out, "w", encoding="utf-8") as f:
             f.write("\n".join(md) + "\n")
 

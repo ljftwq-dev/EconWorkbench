@@ -29,3 +29,8 @@ econ-pipeline = "econworkbench.pipeline:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+# `pytest` straight from a checkout: src/ is importable without installing the package
+testpaths = ["tests"]
+pythonpath = ["src"]
