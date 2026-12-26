@@ -1,0 +1,92 @@
+"""report: result CSVs -> three-line tables in LaTeX / Word / PNG (written to a temp directory)."""
+import os
+import sys
+
+import pytest
+from helpers import write_results
+
+from econworkbench import report
+
+ROWS = [("x", 1.5, 0.2, 0.005), ("y", -0.25, 0.1, 0.03), ("z", 0.0, 0.5, 0.07)]
+EX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "cs2021_mpdta")
+
+
+def csvs(tmp_path, second=ROWS):
+    return [write_results(tmp_path / "a.csv", ROWS), write_results(tmp_path / "b.csv", second)]
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def test_tex_is_pure_stdlib_and_self_contained(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "docx", None)       # -> ImportError if touched
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    out = str(tmp_path / "table")
+    assert report.main(csvs(tmp_path) + ["--title", "Table 1: OLS", "--out", out, "--format", "tex"]) == 0
+    tex = read(out + ".tex")
+    assert tex.splitlines()[:3] == ["\\begin{table}[htbp]", "\\centering", "\\caption{Table 1: OLS}"]
+    for needle in ("\\begin{tabular}{lcc}", "\\toprule", " & (1) & (2) \\\\", "\\midrule",
+                   "x & 1.500*** & 1.500*** \\\\", " & (0.200) & (0.200) \\\\",
+                   "y & -0.250** & -0.250** \\\\", "z & 0.000* & 0.000* \\\\",
+                   " & a & b \\\\", "\\bottomrule", "\\end{tabular}",
+                   "Standard errors in parentheses.  *** p$<$0.01, ** p$<$0.05, * p$<$0.1", "\\end{table}"):
+        assert needle in tex, needle
+    assert not os.path.exists(out + ".docx") and not os.path.exists(out + ".png")
+
+
+def test_decimals_and_missing_terms(tmp_path):
+    out = str(tmp_path / "t")
+    second = [("x", 1.5, 0.2, 0.005), ("w", 2.0, 1.0, 0.5)]  # y, z missing; w is extra (ignored: terms come from CSV 1)
+    assert report.main(csvs(tmp_path, second) + ["--out", out, "--format", "tex", "--decimals", "2"]) == 0
+    tex = read(out + ".tex")
+    assert "x & 1.50*** & 1.50*** \\\\" in tex and " & (0.20) & (0.20) \\\\" in tex
+    assert "y & -0.25** &  \\\\" in tex and "z & 0.00* &  \\\\" in tex and "w" not in tex
+
+
+def test_out_directory_is_created(tmp_path):
+    out = str(tmp_path / "new" / "nested" / "table")  # neither directory exists
+    assert report.main(csvs(tmp_path) + ["--out", out, "--format", "tex"]) == 0
+    assert os.path.getsize(out + ".tex") > 0
+
+
+def test_stars_follow_the_note():
+    assert [report.stars(p) for p in (0.0, 0.0099, 0.01, 0.049, 0.05, 0.099, 0.1, 0.9)] == ["***", "***", "**", "**", "*", "*", "", ""]
+
+
+def test_docx_three_line_table(tmp_path):
+    pytest.importorskip("docx", reason="python-docx missing (pip install econworkbench[report])")
+    from docx import Document
+
+    out = str(tmp_path / "table")
+    assert report.main(csvs(tmp_path) + ["--title", "Main results", "--out", out, "--format", "docx"]) == 0
+    doc = Document(out + ".docx")
+    assert doc.paragraphs[0].text == "Main results" and doc.paragraphs[0].runs[0].font.bold
+    (table,) = doc.tables
+    assert len(table.rows) == 1 + 2 * len(ROWS) + 1  # header, estimate + SE per term, model names
+    cell = lambda r, c: table.cell(r, c).text
+    assert [cell(0, c) for c in range(3)] == ["", "(1)", "(2)"]
+    assert [cell(1, c) for c in range(3)] == ["x", "1.500***", "1.500***"]
+    assert [cell(2, c) for c in range(3)] == ["", "(0.200)", "(0.200)"]
+    assert [cell(3, c) for c in range(3)] == ["y", "-0.250**", "-0.250**"]
+    assert [cell(len(table.rows) - 1, c) for c in range(3)] == ["", "a", "b"]
+    assert doc.styles["Normal"].font.name == "Times New Roman" and "Standard errors in parentheses" in doc.paragraphs[-1].text
+
+
+def test_png_preview(tmp_path):
+    pytest.importorskip("matplotlib", reason="matplotlib missing (pip install econworkbench[report])")
+    pytest.importorskip("docx", reason="python-docx missing (pip install econworkbench[report])")
+    out = str(tmp_path / "table")
+    assert report.main(csvs(tmp_path) + ["--title", "Preview", "--out", out]) == 0  # default --format tex,docx,png
+    for ext in ("tex", "docx", "png"):
+        assert os.path.getsize(out + "." + ext) > 0, ext
+    with open(out + ".png", "rb") as f:
+        assert f.read(8) == b"\x89PNG\r\n\x1a\n"
+
+
+def test_missing_csv_writes_nothing(tmp_path):
+    out = str(tmp_path / "t")
+    with pytest.raises(FileNotFoundError):
+        report.main(csvs(tmp_path)[:1] + [str(tmp_path / "nope.csv"), "--out", out, "--format", "tex"])
+    assert not os.path.exists(out + ".tex")

@@ -74,3 +74,9 @@ jobs:
           EOF
           econ-pipeline demo_card.md --ci --reset
           test -s smoke_wd/draft/初稿骨架.md && test -s smoke_wd/draft/初稿骨架.tex
+
+      # last, so that every extra above is installed and no test is skipped for a missing dependency
+      - name: Unit tests (pytest)
+        run: |
+          pip install pytest
+          python -m pytest -q

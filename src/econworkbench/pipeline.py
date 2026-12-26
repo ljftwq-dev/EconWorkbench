@@ -21,7 +21,7 @@ import sys
 STEPS = ["gate0", "data", "estimate", "crosscheck", "lint", "report", "draft",
          "data_audit", "number_check", "format_check", "gate1"]
 
-MOD = f'"{sys.executable}" -m econworkbench.'  # same-package CLI calls, PATH-independent
+PY = (sys.executable, "-m")  # same-package CLI calls, PATH-independent: [*PY, "econworkbench.<module>", ...]
 
 
 def _reconf():
@@ -69,9 +69,14 @@ def log(st, msg):
 
 
 def run_cmd(cmd, cwd):
-    print(f"    $ {cmd}")
-    r = subprocess.run(cmd, shell=True, cwd=cwd)
-    return r.returncode
+    """Run one command in cwd, return its exit code.
+    cmd is a list -> argv, executed directly (no shell): paths with spaces, `&`, quotes
+    and non-ASCII titles survive. cmd is a str -> an author-supplied command line from
+    the card (data_step / estimate_step), run by the shell exactly as typed."""
+    shell = isinstance(cmd, str)
+    argv = cmd if shell else [str(a) for a in cmd]
+    print("    $ " + (argv if shell else subprocess.list2cmdline(argv)))
+    return subprocess.run(argv, shell=shell, cwd=cwd, check=False).returncode
 
 
 def gate(card, st, which, label):
@@ -114,7 +119,7 @@ def step_crosscheck(card, st):
         st["failed"] = "crosscheck"
         log(st, f"[crosscheck] FAIL: fewer than 2 CSVs in results/ ({csvs}) — halting")
         return False
-    rc = run_cmd(f"{MOD}crosscheck {' '.join(os.path.join(res, c) for c in csvs)}",
+    rc = run_cmd([*PY, "econworkbench.crosscheck", *(os.path.join(res, c) for c in csvs)],
                  card["workdir"])
     log(st, f"[crosscheck] {'PASS' if rc == 0 else 'FAIL ✖ halt — do not interpret results'}")
     return rc == 0
@@ -125,28 +130,32 @@ def step_lint(card, st):
     if not cfg or cfg.get("skip"):
         log(st, "[lint] skip")
         return True
-    cmd = f"{MOD}design --n-clusters {cfg.get('n_clusters', '')}"
-    if cfg.get("treatment"):
-        cmd += f" --treatment {cfg['treatment']}"
-    if cfg.get("script"):
-        cmd += f" --script {cfg['script']}"
-    rc = run_cmd(cmd.strip(), card["workdir"])
-    log(st, f"[lint] {'CLEAN/WARN' if rc == 0 else 'FLAG ✖ halt'}")
+    cmd = [*PY, "econworkbench.design"]
+    if cfg.get("n_clusters") is not None:  # absent -> CLUSTER rule skipped (WARN if the script clusters)
+        cmd += ["--n-clusters", str(cfg["n_clusters"])]
+    for flag in ("treatment", "script"):
+        if cfg.get(flag):
+            cmd += [f"--{flag}", str(cfg[flag])]
+    rc = run_cmd(cmd, card["workdir"])
+    if rc == 0:
+        log(st, "[lint] CLEAN/WARN")
+    elif rc == 1:
+        log(st, "[lint] FLAG ✖ halt")
+    else:  # 2 = econ-design could not run (bad lint_config, unreadable script/CSV) — not a finding
+        log(st, f"[lint] ERROR (exit {rc}) — check lint_config on the card ✖ halt")
     return rc == 0
 
 
 def step_report(card, st):
     d = os.path.join(card["workdir"], "draft")
-    os.makedirs(d, exist_ok=True)  # report does not mkdir; draft step runs after this
     res = os.path.join(card["workdir"], "results")
     csvs = sorted(f for f in os.listdir(res) if f.endswith(".csv")) if os.path.isdir(res) else []
     if not csvs:
         log(st, "[report] no results/*.csv — skipped")
         return True
     title = str(card.get("标题", "Table 1"))[:20]
-    rc = run_cmd(f"{MOD}report {' '.join(os.path.join(res, c) for c in csvs)}"
-                 f" --title \"{title}\" --out {os.path.join(card['workdir'], 'draft', 'table1')}",
-                 card["workdir"])
+    rc = run_cmd([*PY, "econworkbench.report", *(os.path.join(res, c) for c in csvs),
+                  "--title", title, "--out", os.path.join(d, "table1")], card["workdir"])
     log(st, f"[report] -> rc={rc}")
     return rc == 0
 
@@ -217,7 +226,7 @@ def step_draft(card, st):
     log(st, f"[draft] markdown skeleton -> {p}")
     tex = os.path.join(d, "初稿骨架.tex")
     open(tex, "w", encoding="utf-8").write(DRAFT_TEX.format(title=card.get("标题", "")))
-    log(st, f"[draft] LaTeX skeleton -> {tex} (compile on Overleaf; \\\\input embeds the table)")
+    log(st, f"[draft] LaTeX skeleton -> {tex} (compile on Overleaf; \\input embeds the table)")
     return True
 
 
@@ -265,7 +274,7 @@ def step_data_audit(card, st):
 def step_number_check(card, st):
     """statcheck-style number audit: every number in draft/*.md must trace back to
     results/*.csv — original values OR recomputed quantities (est/se -> t, normal -> p).
-    Threshold idioms like p < .05 are exempted."""
+    Threshold idioms like p < .05 or p < 0.05 are exempted."""
     import math
     import pandas as pd
     ddir = os.path.join(card["workdir"], "draft")
@@ -276,7 +285,7 @@ def step_number_check(card, st):
         return True
     text = "".join(open(os.path.join(ddir, f), encoding="utf-8").read() for f in mds)
     body = re.sub(r"<!--GLM_FILL.*?-->", "", text, flags=re.S)
-    body = re.sub(r"[pP]\s*[<>≤≥]\s*\.?\d+", "", body)  # p<.05 is a threshold idiom
+    body = re.sub(r"[pP]\s*(?:<=|>=|[<>≤≥])\s*\d*\.?\d+", "", body)  # p<.05 / p < 0.05: threshold idioms
     nums_in_text = set(re.findall(r"-?\d*\.\d+", body))
     if not nums_in_text and "GLM_FILL" in text:
         log(st, "[number_check] draft is still a skeleton (GLM_FILL unfilled) — pass")
@@ -345,6 +354,8 @@ def step_format_check(card, st):
             issues.append(f"{f}: mixed fonts {sorted(fonts)}")
         if heads == 0:
             issues.append(f"{f}: no Heading styles")
+        if tables == 0:
+            issues.append(f"{f}: no tables (an empirical paper needs at least its main table)")
     if issues:
         st["failed"] = "format_check"
         log(st, f"[format_check] FAIL: {len(issues)} issue(s) — halting")
