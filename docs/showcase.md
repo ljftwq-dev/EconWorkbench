@@ -4,6 +4,8 @@
 > 从一句话 idea 到 referee-ready 初稿，作者只在 G0/G1 签两次名，中间 11 步全自动、可断点续跑、失败即停机。
 > 诞生：2026-09-11 一个晚上（立项 SPEC → 骨架 → 验收 → 两轮扩展）。
 
+> **版本说明（2026-12）**：第三节和"CI 模式"的实录出自当晚的原型 driver（`python driver.py spec_card.md`），命令名和提示文字都是当时的。现在的 CLI 是 `econ-pipeline <card.md>`：重跑同一条命令即续跑（没有 `--resume`），`--reset` 清空状态重来，`--step NAME` 单跑一步，`--ci` 让等待签名的门控算通过；提示文字是英文，例如 `[gate0] PAUSED: waiting for author signature on G0_放行 (topic sign-off)` 和 `[STOP] pipeline halted at gate0 (state saved; rerun to resume)`——README 第 2 站那一段才是现在的真实输出。
+
 ---
 
 ## 一、全景：11 步流水线

@@ -40,9 +40,10 @@ honest point: <哪个结果翻了论文就死>
 workdir: <项目目录，如 桌面\项目\xxx>
 data_step: <取数脚本或说明；无则 manual>
 estimate_step: <主实证脚本>
-crosscheck_pairs: <对拍配置：实现A vs 实现B；无则 skip_crosscheck>
-lint_config: {n_clusters: <n>, treatment: <staggered/...>}
+crosscheck_pairs: <skip = 不对拍；其余任意值 = 对拍 workdir/results/ 下全部 CSV（按文件名序，第一个为基准）>
+lint_config: {n_clusters: <聚类数，可省略>, treatment: <staggered/common/unknown>, script: <估计脚本，可选>, results: <事件研究结果 CSV，可选，触发 PRETREND>}
 data_audit_exempt: <[人工核查过的原始宽表文件名列表；分析用表勿豁免]>
+number_check_exempt: <[数字审查放行的数字，如描述统计的均值；分析用数字勿豁免]>
 
 # ===== 门控 =====
 G0_放行: <空 = 未放行；作者签名+日期>

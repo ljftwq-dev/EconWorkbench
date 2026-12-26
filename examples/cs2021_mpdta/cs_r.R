@@ -1,4 +1,4 @@
-.libPaths("D:/RLibrary")
+# .libPaths("D:/RLibrary")  # uncomment and point at your R library if `did` is not in the default one
 library(did)
 data(mpdta)
 write.csv(mpdta, "mpdta_data.csv", row.names = FALSE)
