@@ -55,6 +55,28 @@ def test_stars_follow_the_note():
     assert [report.stars(p) for p in (0.0, 0.0099, 0.01, 0.049, 0.05, 0.099, 0.1, 0.9)] == ["***", "***", "**", "**", "*", "*", "", ""]
 
 
+def test_tex_escape_is_a_single_pass():
+    assert report.tex_escape("g2004_t2004") == "g2004\\_t2004"
+    assert report.tex_escape("a&b#c$d%e{f}") == "a\\&b\\#c\\$d\\%e\\{f\\}"
+    assert report.tex_escape("x^2 ~ y \\ z") == "x\\textasciicircum{}2 \\textasciitilde{} y \\textbackslash{} z"
+    assert report.tex_escape("plain text 1.5 (0.2)") == "plain text 1.5 (0.2)"
+
+
+NAMES = [("ln_hp", 1.5, 0.2, 0.005), ("x#1", 2.0, 1.0, 0.05), ("a&b_c", 0.0, 1.0, 0.5)]
+
+
+def test_tex_escapes_term_and_model_names_but_leaves_the_title_alone(tmp_path):
+    files = [write_results(tmp_path / "r_ols.csv", NAMES), write_results(tmp_path / "py_ols.csv", NAMES)]
+    out = str(tmp_path / "t")
+    assert report.main(files + ["--title", "R&D", "--out", out, "--format", "tex"]) == 0
+    tex = read(out + ".tex")
+    assert "\\caption{R&D}" in tex  # the title is the author's LaTeX: inserted verbatim, escaping is up to you
+    assert "ln\\_hp & 1.500*** & 1.500*** \\\\" in tex
+    assert "x\\#1 & 2.000* & 2.000* \\\\" in tex and "a\\&b\\_c & 0.000 & 0.000 \\\\" in tex
+    assert " & r\\_ols & py\\_ols \\\\" in tex
+    assert "ln_hp" not in tex and "x#1" not in tex and "a&b" not in tex and "r_ols" not in tex
+
+
 def test_docx_three_line_table(tmp_path):
     pytest.importorskip("docx", reason="python-docx missing (pip install econworkbench[report])")
     from docx import Document
@@ -74,6 +96,19 @@ def test_docx_three_line_table(tmp_path):
     assert doc.styles["Normal"].font.name == "Times New Roman" and "Standard errors in parentheses" in doc.paragraphs[-1].text
 
 
+def test_docx_keeps_names_verbatim(tmp_path):
+    pytest.importorskip("docx", reason="python-docx missing (pip install econworkbench[report])")
+    from docx import Document
+
+    out = str(tmp_path / "t")
+    files = [write_results(tmp_path / "r_ols.csv", NAMES)]  # escaping is for LaTeX only
+    assert report.main(files + ["--title", "R&D", "--out", out, "--format", "docx"]) == 0
+    doc = Document(out + ".docx")
+    (table,) = doc.tables
+    assert [table.cell(1 + 2 * i, 0).text for i in range(len(NAMES))] == [n[0] for n in NAMES]
+    assert table.cell(len(table.rows) - 1, 1).text == "r_ols" and doc.paragraphs[0].text == "R&D"
+
+
 def test_png_preview(tmp_path):
     pytest.importorskip("matplotlib", reason="matplotlib missing (pip install econworkbench[report])")
     pytest.importorskip("docx", reason="python-docx missing (pip install econworkbench[report])")
@@ -90,3 +125,14 @@ def test_missing_csv_writes_nothing(tmp_path):
     with pytest.raises(FileNotFoundError):
         report.main(csvs(tmp_path)[:1] + [str(tmp_path / "nope.csv"), "--out", out, "--format", "tex"])
     assert not os.path.exists(out + ".tex")
+
+
+def test_committed_example_table_tex_is_what_the_code_produces(root, tmp_path):
+    """examples/cs2021_mpdta/table1.tex is a shipped artifact: it must not drift from econ-report."""
+    ex = os.path.join(root, "examples", "cs2021_mpdta")
+    files = [os.path.join(ex, n) for n in ("r_results.csv", "py_results.csv", "stata_results.csv")]
+    out = str(tmp_path / "table1")
+    title = "Minimum Wage and Teen Employment: CS(2021) Triple Estimates"
+    assert report.main(files + ["--title", title, "--out", out, "--format", "tex"]) == 0
+    shipped = read(os.path.join(ex, "table1.tex")).replace("\r\n", "\n")
+    assert read(out + ".tex") == shipped

@@ -1,15 +1,26 @@
 # -*- coding: utf-8 -*-
-"""
+r"""
 report.py — EconWorkbench report module: results CSV -> journal-ready three-line tables
 Input : one or more crosscheck-contract CSVs (columns: term,estimate,se,pvalue)
 Output: LaTeX (booktabs three-line), Word (docx three-line), PNG preview.
        Written next to --out (default "table"); a missing --out directory is created.
 Exit code 0 = written. Heavy deps (python-docx / matplotlib) are imported lazily per format —
 install econworkbench[report]; --format tex is pure stdlib.
+LaTeX: term names and model names are escaped (ln_hp -> ln\_hp); --title is inserted verbatim,
+       so it may contain LaTeX of your own — and its & % _ # must be escaped by you.
 """
-import sys, os, csv, argparse
+import sys, os, csv, argparse, re
 
 NOTES = "Standard errors in parentheses.  *** p<0.01, ** p<0.05, * p<0.1"
+
+_TEX_SPECIAL = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#",
+                "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+
+
+def tex_escape(text):
+    """Escape LaTeX special characters in plain text (term names, model names, titles).
+    One pass, so the braces inside the replacements are not escaped in turn."""
+    return re.sub(r"[\\&%$#_{}~^]", lambda m: _TEX_SPECIAL[m.group()], text)
 
 
 def build_parser():
@@ -64,13 +75,13 @@ def main(argv=None):
             cells = [f"{row[1]:.{d}f}{stars(row[3])}"
                      if (row := next((r for r in rows if r[0] == t), None)) else ""
                      for _, rows in models]
-            tex.append(f"{t} & " + " & ".join(cells) + " \\\\")
+            tex.append(f"{tex_escape(t)} & " + " & ".join(cells) + " \\\\")
             ses = [f"({row[2]:.{d}f})" if (row := next((r for r in rows if r[0] == t), None)) else ""
                    for _, rows in models]
             if any(ses):
                 tex.append(" & " + " & ".join(ses) + " \\\\")
         tex.append("\\midrule")
-        tex.append(" & " + " & ".join(m[0] for m in models) + " \\\\")
+        tex.append(" & " + " & ".join(tex_escape(m[0]) for m in models) + " \\\\")
         tex.append("\\bottomrule")
         tex.append("\\end{tabular}")
         tex.append("\\begin{flushleft}\\footnotesize " + NOTES.replace("<", "$<$") + "\\end{flushleft}")
