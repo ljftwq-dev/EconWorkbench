@@ -17,7 +17,7 @@
 
 检索式模板：`主题词 AND (方法词 OR 数据词)`，中英各一轮；每轮上限 15 篇，宁精勿滥。
 
-### ② 文献卡（templates/lit_card.md，每篇 5 行）
+### ② 文献卡（examples/pipeline_demo/lit_card模板.md，每篇 5 行）
 
 ```
 问题：这篇在回答什么问题？

@@ -98,6 +98,8 @@ econ-pipeline my_paper_card.md
 
 作者在卡片上签名（`G0_放行: 姓名 日期`），重跑同一命令——从这里到 G1 全是机器的活。
 
+每次重跑，所有检查都会再跑一遍——对拍、lint、三重审查、两道门控——所以上一次"没东西可查"的检查（初稿还是骨架、没有成稿 docx）不会被记成已通过。只有 `data_step` / `estimate_step` 会被记住，`--reset` 会把它们忘掉。初稿骨架只写一次、绝不覆盖；想重新生成就先删掉它。
+
 ## 第 3 站 · 实证，然后对拍（v1.0）
 
 你的代码跑一遍模型；**同一个模型换种语言再跑一遍**，结果自动 diff：
@@ -182,7 +184,7 @@ panel_final.csv            1740 rows x 7 cols
 
 （-0.103 溯源到 CSV；t=1.1 和 p=0.27 由 est/se **重算**放行；9.99 哪儿都找不到 → 停机。`p < .05`、`p < 0.05` 这类阈值表述自动豁免。）
 
-它**不是**什么：这是一次"在不在池子里"的检查。一个数字的绝对值四舍五入到 2 位*或* 3 位小数后，只要等于 `results/` 下任意 CSV 的任意数值列里的某个值（或重算出的 t / p），就算通过。它不检查数字是不是挂在正确的系数上（把标准误当 t 值写也能通过），抓不到碰巧和池子里某个值相同的编造数字，也不扫整数、`.tex` 初稿和 `draft/*.md` 以外的文件。statcheck 是用报告出的统计量重算 p 值、再和报告的 p 值比对；这里的审查只是把值归池。它抓的是"哪儿都对不上"的编造数字——不等于每个数字都对的证明。
+它**不是**什么：这是一次"在不在池子里"的检查。一个数字的绝对值四舍五入到 2 位*或* 3 位小数后，只要等于 `results/` 下任意 CSV 的任意数值列里的某个值（或重算出的 t / p），就算通过。它不检查数字是不是挂在正确的系数上（把标准误当 t 值写也能通过），抓不到碰巧和池子里某个值相同的编造数字，也不扫整数、`.tex` 初稿和 `draft/*.md` 以外的文件。statcheck 是用报告出的统计量重算 p 值、再和报告的 p 值比对；这里的审查只是把值归池。它抓的是"哪儿都对不上"的编造数字——不等于每个数字都对的证明。卡片 `number_check_exempt` 里列出的数字会被放行，OK 那一行会点名。
 
 **格式审查** —— 成稿 docx 检查字体统一、Heading 样式、至少有一张表；只审文件名含 `成稿`/`final` 的文件，不打扰中间稿。字体只比较带直接格式的文本段（run）：样式继承来的字体和中文字体不参与比较。
 
@@ -209,11 +211,13 @@ panel_final.csv            1740 rows x 7 cols
 | `aligned` | 容差内一致 | Δ系数 ≤ 1e-6，ΔSE/SE ≤ 1e-4，Δp ≤ 1e-4 |
 | `FAIL` | 显著性翻转或超出容差 | — 退出码 1 |
 
-每一行是对第一份 CSV 的三项检验：`|Δ估计| ≤ 1e-6`（绝对）、`|ΔSE| / SE_基准 ≤ 1e-4`（相对基准 SE）、`|Δp| ≤ 1e-4`（绝对）；三项都在 1e-10 以内记 `bit-exact`。5% 显著性判定翻转，即使在容差内也算 FAIL。term 集合不一致时，CLI 打印 `[WARN]`、只比对共同的 term——只在一份实现里出现的 term 不会被比较（完全没有共同 term → FAIL）。等级名称沿用 StatsPAI 的 parity index，阈值是本包自己的（StatsPAI 的 `bit-exact` 预算是相对误差 1e-6）。
+每一行是对第一份 CSV 的三项检验：`|Δ估计| ≤ 1e-6`（绝对）、`|ΔSE| / SE_基准 ≤ 1e-4`（相对基准 SE）、`|Δp| ≤ 1e-4`（绝对）；三项都在 1e-10 以内记 `bit-exact`。5% 显著性判定翻转，即使在容差内也算 FAIL。term 集合不一致时，CLI 打印 `[WARN]`、只比对共同的 term——只在一份实现里出现的 term 不会被比较（完全没有共同 term → FAIL）。等级名称沿用 StatsPAI 的 parity index，阈值是本包自己的（StatsPAI 的 `bit-exact` 预算是相对误差 1e-6）。任何一侧出现 NaN 或无穷大一律算 FAIL，绝不算一致。
+
+`econ-crosscheck --json` 把同一份判定输出成一个 JSON 文档——每个值、每个差值、容差、没被比较的 term——给程序读，退出码不变。文本输出里，每条汇总行带上该配对的最大差值（`max d_coef 4.6e-8, d_se/se 3.2e-7, d_p 1.1e-6`）。
 
 ## 示例
 
-- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) —— Callaway & Sant'Anna (2021) 三语言复现。对仓库里提交的结果 CSV：R↔Python 全部 8 个量 `bit-exact`（最大 Δ 3.7e-14），R↔Stata `aligned`（Δestimate 最大 4.6e-8、ΔSE 7.4e-9、Δp 1.1e-6），三者的简单聚合 ATT 均为 −0.0399513。7 个处理后 group-time ATT 与 [`did` 包教程](https://bcallaway11.github.io/did/articles/did-basics.html)里的表在 4 位小数上一致。
+- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) —— Callaway & Sant'Anna (2021) 三语言复现。对仓库里提交的结果 CSV：R↔Python 全部 8 个量 `bit-exact`（最大 Δ 3.7e-14），R↔Stata `aligned`（Δestimate 最大 4.6e-8、ΔSE 7.4e-9、Δp 1.1e-6），三者的简单聚合 ATT 均为 −0.0399513。7 个处理后 group-time ATT 与 [`did` 包教程](https://bcallaway11.github.io/did/articles/did-basics.html)里的表在 4 位小数上一致。哪些查了、哪些没查：[`examples/cs2021_mpdta/README.md`](examples/cs2021_mpdta/README.md)。
 - [`examples/bai_perron_breakpoints/`](examples/bai_perron_breakpoints/) —— 手写精确 DP vs `strucchange`：对拍本身抓出两个真 bug 后 PASS (bit-exact)。
 - [`examples/design_demo/`](examples/design_demo/) —— 坏研究踩中全部三条 lint 规则；好研究返回 CLEAN。
 - [`examples/pipeline_demo/`](examples/pipeline_demo/) —— 可跑的流水线卡片 + CI 模板。真实运行全程实录：[docs/showcase.md](docs/showcase.md)。
@@ -229,10 +233,10 @@ panel_final.csv            1740 rows x 7 cols
 
 哪些真的验证过、怎么验证的（数字对应 `CHANGELOG.md` 里 `Unreleased` 的状态）：
 
-- **单元测试**：`tests/` 共 84 个 pytest 测试——crosscheck 的判定规则与 term 集合处理、三条 lint 规则与 χ² 临界值（用数值积分出的卡方分布核对）、流水线的两道门控、状态落盘与续跑、三重审查，以及把表渲染到临时目录。仓库克隆下来直接 `pytest` 即可；其中 59 个只依赖标准库加 `pyyaml`，另外 25 个需要 `pandas` / `python-docx` / `matplotlib`，缺的时候会跳过并写明原因。
+- **单元测试**：`tests/` 共 105 个 pytest 测试——crosscheck 的判定规则与 term 集合处理、三条 lint 规则与 χ² 临界值（用数值积分出的卡方分布核对）、流水线的两道门控、状态落盘与续跑、三重审查，以及把表渲染到临时目录。仓库克隆下来直接 `pytest` 即可；其中 75 个只依赖标准库加 `pyyaml`，另外 30 个需要 `pandas` / `python-docx` / `matplotlib`，缺的时候会跳过并写明原因。
 - **CI**（`.github/workflows/ci.yml`）：ubuntu-latest，Python 3.10 与 3.12——先对提交的示例 CSV 跑冒烟步骤，再跑 `pytest`。冒烟步骤重新评判的是 `examples/cs2021_mpdta/*_results.csv`，**不会**重跑估计程序（`cs_r.R` / `cs_py.py` / `cs_stata.do` 需要 R + `did`、Python + StatsPAI、Stata + `csdid`）；`examples/bai_perron_breakpoints` 在 CI 里完全没有跑到。
 - **本地验证过的环境**：只有 Windows + Python 3.14。没测过：macOS、Python 3.9 / 3.11 / 3.13，以及在 Word / WPS 写出来的文档上跑 `format_check`（测试里的 `.docx` 是用 `python-docx` 生成的）。
-- **已知局限**：PNG 预览用的是 matplotlib 的默认字体，标题或 term 名里的中文会显示成空方框（`.tex` 和 `.docx` 输出不受影响）；`econ-report` 不转义 LaTeX 特殊字符，标题和 term 名里的 `&`、`%`、`_`、`#` 需要自己先转义。
+- **已知局限**：PNG 预览用的是 matplotlib 的默认字体，标题或 term 名里的中文会显示成空方框（`.tex` 和 `.docx` 输出不受影响）。`econ-report` 会转义 term 名和模型名里的 LaTeX 特殊字符；`--title` 原样插入，里面的 `&`、`%`、`_`、`#` 需要你自己转义。
 
 ## 相关工作
 
