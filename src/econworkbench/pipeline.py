@@ -18,8 +18,11 @@ import re
 import subprocess
 import sys
 
+from econworkbench.report import tex_escape
+
 STEPS = ["gate0", "data", "estimate", "crosscheck", "lint", "report", "draft",
          "data_audit", "number_check", "format_check", "gate1"]
+MEMOIZED = {"data", "estimate"}  # the author's own scripts; every other step is a cheap check and re-runs on each pass
 
 PY = (sys.executable, "-m")  # same-package CLI calls, PATH-independent: [*PY, "econworkbench.<module>", ...]
 
@@ -32,15 +35,24 @@ def _reconf():
 
 
 def load_card(path):
-    text = open(path, encoding="utf-8").read()
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        sys.exit(f"[FATAL] cannot read card {path}: {e.strerror or e}")
     m = re.search(r"```yaml\n(.*?)```", text, re.S)
     if not m:
         sys.exit("[FATAL] card has no ```yaml ...``` block")
     try:
         import yaml
-        card = yaml.safe_load(m.group(1))
     except ImportError:
         sys.exit("[FATAL] pyyaml required (pip install econworkbench[pipeline])")
+    try:
+        card = yaml.safe_load(m.group(1))
+    except yaml.YAMLError as e:
+        sys.exit(f"[FATAL] card YAML does not parse: {e}")
+    if not isinstance(card, dict):
+        sys.exit("[FATAL] card YAML block must be a mapping of `key: value` lines")
     for k in ("标题", "workdir", "G0_放行"):
         if not card.get(k):
             sys.exit(f"[FATAL] card missing required field: {k}")
@@ -54,13 +66,22 @@ def state_load(workdir, reset):
     if reset and os.path.exists(p):
         os.remove(p)
     if os.path.exists(p):
-        return json.load(open(p, encoding="utf-8"))
+        try:
+            with open(p, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError) as e:
+            sys.exit(f"[FATAL] pipeline state {p} is unreadable ({e}) — remove it or run with --reset")
+        if not isinstance(st, dict):
+            sys.exit(f"[FATAL] pipeline state {p} is not a JSON object — remove it or run with --reset")
+        for k, v in (("done", []), ("failed", None), ("waiting", None), ("log", [])):  # older states may lack keys
+            st.setdefault(k, v)
+        return st
     return {"done": [], "failed": None, "waiting": None, "log": []}
 
 
 def state_save(workdir, st):
-    json.dump(st, open(os.path.join(workdir, ".pipeline_state.json"), "w",
-                       encoding="utf-8"), ensure_ascii=False, indent=1)
+    with open(os.path.join(workdir, ".pipeline_state.json"), "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
 
 
 def log(st, msg):
@@ -133,9 +154,10 @@ def step_lint(card, st):
     cmd = [*PY, "econworkbench.design"]
     if cfg.get("n_clusters") is not None:  # absent -> CLUSTER rule skipped (WARN if the script clusters)
         cmd += ["--n-clusters", str(cfg["n_clusters"])]
-    for flag in ("treatment", "script"):
-        if cfg.get(flag):
-            cmd += [f"--{flag}", str(cfg[flag])]
+    for key, flag in (("treatment", "--treatment"), ("script", "--script"),
+                      ("results", "--results"), ("pre_pattern", "--pre-pattern")):
+        if cfg.get(key):
+            cmd += [flag, str(cfg[key])]
     rc = run_cmd(cmd, card["workdir"])
     if rc == 0:
         log(st, "[lint] CLEAN/WARN")
@@ -217,16 +239,25 @@ DRAFT_TEX = """% {title} —— LaTeX draft skeleton (Overleaf: XeLaTeX + ctex)
 
 
 def step_draft(card, st):
+    """Write the two draft skeletons — unless they already exist: by then the file may hold
+    the author's own writing (a rerun or --reset must never overwrite it)."""
     d = os.path.join(card["workdir"], "draft")
     os.makedirs(d, exist_ok=True)
+    title = str(card.get("标题", ""))
     p = os.path.join(d, "初稿骨架.md")
-    open(p, "w", encoding="utf-8").write(DRAFT_TPL.format(title=card.get("标题", ""),
-                                                          q=card.get("一句话发现", ""),
-                                                          ident=card.get("识别策略", "")))
-    log(st, f"[draft] markdown skeleton -> {p}")
+    if os.path.exists(p):
+        log(st, f"[draft] {p} already exists — kept (delete it to regenerate)")
+    else:
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(DRAFT_TPL.format(title=title, q=card.get("一句话发现", ""), ident=card.get("识别策略", "")))
+        log(st, f"[draft] markdown skeleton -> {p}")
     tex = os.path.join(d, "初稿骨架.tex")
-    open(tex, "w", encoding="utf-8").write(DRAFT_TEX.format(title=card.get("标题", "")))
-    log(st, f"[draft] LaTeX skeleton -> {tex} (compile on Overleaf; \\input embeds the table)")
+    if os.path.exists(tex):
+        log(st, f"[draft] {tex} already exists — kept (delete it to regenerate)")
+    else:
+        with open(tex, "w", encoding="utf-8") as f:
+            f.write(DRAFT_TEX.format(title=tex_escape(title)))
+        log(st, f"[draft] LaTeX skeleton -> {tex} (compile on Overleaf; \\input embeds the table)")
     return True
 
 
@@ -253,6 +284,8 @@ def step_data_audit(card, st):
         miss = float(d.isna().mean().max())
         dup = int(d.duplicated().sum())
         note = []
+        if not len(d):
+            note.append("0 rows")
         if miss > 0.5:
             note.append(f"max missing {miss:.0%}")
         if dup > len(d) * 0.05:
@@ -274,9 +307,16 @@ def step_data_audit(card, st):
 def step_number_check(card, st):
     """statcheck-style number audit: every number in draft/*.md must trace back to
     results/*.csv — original values OR recomputed quantities (est/se -> t, normal -> p).
-    Threshold idioms like p < .05 or p < 0.05 are exempted."""
+    Threshold idioms like p < .05 or p < 0.05 are exempted; numbers listed in the card field
+    number_check_exempt are let through and reported (for descriptive statistics etc.)."""
     import math
     import pandas as pd
+    try:
+        exempt = {f"{abs(float(x)):.{nd}f}" for x in (card.get("number_check_exempt") or []) for nd in (2, 3)}
+    except (TypeError, ValueError):
+        st["failed"] = "number_check"
+        log(st, "[number_check] FAIL: number_check_exempt on the card must be a list of numbers — halting")
+        return False
     ddir = os.path.join(card["workdir"], "draft")
     rdir = os.path.join(card["workdir"], "results")
     mds = sorted(f for f in os.listdir(ddir) if f.endswith(".md")) if os.path.isdir(ddir) else []
@@ -312,16 +352,23 @@ def step_number_check(card, st):
                             recomputed += 2
                     except (TypeError, ValueError):
                         continue
-    orphans = [n for n in nums_in_text if f"{abs(float(n)):.3f}" not in csv_nums
-               and f"{abs(float(n)):.2f}" not in csv_nums]
+    def pooled(n):  # a draft number matches the pool at 2 or 3 decimals, sign ignored
+        return any(f"{abs(float(n)):.{nd}f}" in csv_nums for nd in (2, 3))
+
+    def on_card(n):
+        return any(f"{abs(float(n)):.{nd}f}" in exempt for nd in (2, 3))
+
+    orphans = sorted(n for n in nums_in_text if not pooled(n) and not on_card(n))
+    waived = sorted(n for n in nums_in_text if not pooled(n))  # passed only because the card lists them
     if orphans:
         st["failed"] = "number_check"
         log(st, f"[number_check] FAIL: {len(orphans)} number(s) not traceable — halting:")
-        log(st, "      orphans: " + ", ".join(sorted(orphans)[:20]))
-        log(st, "      (fix the numbers, or document an exemption on the card and rerun)")
+        log(st, "      orphans: " + ", ".join(orphans[:20]))
+        log(st, "      (fix the numbers, or list them in number_check_exempt on the card and rerun)")
         return False
+    note = f"{len(waived)} exempted on the card [{', '.join(waived)}]; " if waived else ""
     log(st, f"[number_check] OK: all {len(nums_in_text)} numbers traceable "
-            f"(pool includes {recomputed} recomputed t/p, statcheck-style)")
+            f"({note}pool includes {recomputed} recomputed t/p, statcheck-style)")
     return True
 
 
@@ -384,8 +431,17 @@ def main(argv=None):
     if ci:
         args = [a for a in args if a != "--ci"]
     card = load_card(args[0])
-    only = args[args.index("--step") + 1] if "--step" in args else None
+    only = None
+    if "--step" in args[1:]:
+        at = args.index("--step")
+        if at + 1 >= len(args):
+            sys.exit(f"[FATAL] --step needs a step name; valid: {STEPS}")
+        only, args = args[at + 1], args[:at] + args[at + 2:]
     reset = "--reset" in args
+    unknown = [a for a in args[1:] if a != "--reset"]
+    if unknown:
+        sys.exit(f"[FATAL] unknown argument(s) {unknown}; "
+                 "usage: econ-pipeline <card.md> [--ci] [--step NAME] [--reset]")
     wd = card["workdir"]
     if not os.path.isabs(wd):
         wd = os.path.join(card["_card_dir"], wd)
@@ -400,7 +456,7 @@ def main(argv=None):
     for name in ([only] if only else STEPS):
         if name not in RUNNERS:
             sys.exit(f"[FATAL] unknown step {name}; valid: {STEPS}")
-        if name in st["done"] and not only:
+        if name in st["done"] and not only and name in MEMOIZED:
             print(f"[skip] {name} (done)")
             continue
         print(f"\n===== {name} =====")

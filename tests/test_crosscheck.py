@@ -53,6 +53,14 @@ def test_grade_relative_se_is_guarded_against_a_zero_reference():
     assert grade((0.5, 0.0, 0.5), (0.5, 0.0, 0.5)) == "bit-exact"
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_grade_non_finite_values_fail_instead_of_passing(bad):
+    # NaN comparisons are all False, so identical NaNs used to fall through every test and grade "aligned"
+    assert grade((bad, bad, bad), (bad, bad, bad)) == "FAIL"
+    assert grade((1.0, 0.5, 0.5), (bad, 0.5, 0.5)) == "FAIL"
+    assert grade((1.0, 0.5, 0.5), (1.0, 0.5, bad)) == "FAIL"
+
+
 def test_grade_returns_the_three_gaps():
     g, dc, ds, dp = crosscheck.grade(1.0, 0.5, 0.25, 1.1, 0.6, 0.35, defaults())
     assert (g, dc, ds, dp) == ("FAIL", pytest.approx(0.1), pytest.approx(0.2), pytest.approx(0.1))
@@ -106,6 +114,75 @@ def test_cli_needs_at_least_two_csvs(tmp_path, capsys):
     write_results(tmp_path / "ref.csv", [("a", 1.0, 0.1, 0.0)])
     assert crosscheck.main([str(tmp_path / "ref.csv")]) == 1
     assert "[FAIL] at least two CSVs are required" in capsys.readouterr().out
+
+
+def test_cli_reports_unusable_input_instead_of_a_traceback(tmp_path, capsys):
+    good = write_results(tmp_path / "good.csv", [("x", 1.0, 0.1, 0.3)])
+    (tmp_path / "wide.csv").write_text("term,estimate,se\nx,1,0.1\n", encoding="utf-8")
+    (tmp_path / "dup.csv").write_text("term,estimate,se,pvalue\nx,1,0.1,0.3\nx,2,0.2,0.6\n", encoding="utf-8")
+    for bad, why in ((tmp_path / "missing.csv", "No such file"),
+                     (tmp_path / "wide.csv", "missing column(s) pvalue"),
+                     (tmp_path / "dup.csv", "term 'x' appears twice")):
+        assert crosscheck.main([good, str(bad)]) == 1, bad
+        out = capsys.readouterr().out
+        assert out.startswith(f"[FAIL] {bad}: not a usable result CSV (") and why in out, bad
+    assert crosscheck.load(good) == {"x": (1.0, 0.1, 0.3)}
+
+
+def test_cli_summary_line_carries_the_measured_gaps(tmp_path, capsys):
+    rows = [("x", -0.103, 0.0936, 0.27), ("y", 0.5, 0.25, 0.046)]
+    run_cli(tmp_path, {"r_results": rows, "stata_results": [("x", -0.103 + 4.6e-8, 0.0936, 0.27), rows[1]]})
+    out = capsys.readouterr().out
+    assert "r_results vs stata_results: bit-exact 1 | aligned 1 | FAIL 0 (of 2) | " \
+           "max d_coef 4.6e-8, d_se/se 0.0e0, d_p 0.0e0" in out
+    header = next(l for l in out.splitlines() if l.startswith("term"))
+    stata_col = header.index("r_resultsvsstata_results")
+    row = next(l for l in out.splitlines() if l.startswith("x "))
+    assert row.index("aligned") == stata_col  # the header sits exactly above its column
+
+
+def test_cli_json_reports_values_gaps_and_tolerances(tmp_path, capsys):
+    import json
+
+    rows = [("x", -0.103, 0.0936, 0.27), ("y", 0.5, 0.25, 0.046)]
+    paths = [write_results(tmp_path / "r.csv", rows),
+             write_results(tmp_path / "py.csv", rows + [("extra", 1.0, 1.0, 0.5)]),
+             write_results(tmp_path / "stata.csv", [("x", -0.103 + 4.6e-8, 0.0936, 0.27), ("y", 0.5, 0.25, 0.046)])]
+    assert crosscheck.main([*paths, "--json"]) == 0
+    out = capsys.readouterr().out
+    doc = json.loads(out)  # nothing but JSON on stdout
+    assert out.lstrip().startswith("{") and "RESULT" not in out
+    p = crosscheck.build_parser().parse_args(["a", "b"])
+    assert doc["tool"] == "econ-crosscheck" and doc["version"] == crosscheck.__version__
+    assert doc["tolerances"] == {"tol_coef": p.tol_coef, "tol_se": p.tol_se, "tol_p": p.tol_p, "tol_exact": p.tol_exact}
+    assert doc["reference"] == "r" and doc["common"] == ["x", "y"] and doc["verdict"] == "PASS"
+    assert doc["level"] == "aligned" and doc["exit_code"] == 0
+    assert [f["name"] for f in doc["files"]] == ["r", "py", "stata"]
+    assert [f["not_compared"] for f in doc["files"]] == [[], ["extra"], []]  # py's extra term is not compared
+    assert doc["files"][2]["values"]["x"] == {"estimate": pytest.approx(-0.103 + 4.6e-8), "se": 0.0936, "pvalue": 0.27}
+    r_py, r_stata = doc["pairs"]
+    assert r_py["other"] == "py" and r_py["counts"] == {"bit-exact": 2, "aligned": 0, "FAIL": 0}
+    assert r_stata["counts"] == {"bit-exact": 1, "aligned": 1, "FAIL": 0}  # x is off by 4.6e-8, y is identical
+    assert r_stata["terms"][0] == {"term": "x", "grade": "aligned", "d_coef": pytest.approx(4.6e-8),
+                                   "d_se_rel": 0.0, "d_p": 0.0}
+    assert r_stata["max_gap"] == {"d_coef": pytest.approx(4.6e-8), "d_se_rel": 0.0, "d_p": 0.0}
+
+    assert crosscheck.main([*paths[:2], str(tmp_path / "stata.csv"), "--json", "--tol-coef", "1e-9"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["verdict"] == "FAIL" and doc["level"] == "FAIL" and doc["exit_code"] == 1
+    assert doc["pairs"][1]["terms"][0]["grade"] == "FAIL"
+
+
+def test_cli_json_turns_non_finite_values_into_null_and_fails(tmp_path, capsys):
+    import json
+
+    nan = write_results(tmp_path / "nan.csv", [("x", "nan", "nan", "nan")])
+    ref = write_results(tmp_path / "ref.csv", [("x", 1.0, 0.5, 0.3)])
+    assert crosscheck.main([ref, nan, "--json"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["files"][1]["values"]["x"] == {"estimate": None, "se": None, "pvalue": None}
+    assert doc["pairs"][0]["terms"][0]["grade"] == "FAIL" and doc["pairs"][0]["max_gap"]["d_coef"] is None
+    assert crosscheck.main([ref, nan]) == 1 and "RESULT: FAIL" in capsys.readouterr().out
 
 
 def test_cli_worst_pair_decides(tmp_path, capsys):

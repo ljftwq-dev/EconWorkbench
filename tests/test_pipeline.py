@@ -100,6 +100,47 @@ def test_load_card_requires_a_yaml_block(tmp_path):
     assert "card has no ```yaml ...``` block" in str(e.value.code)
 
 
+@pytest.mark.parametrize("name, text, message", [
+    ("missing.md", None, "cannot read card"),
+    ("broken.md", "```yaml\n标题: [unclosed\n```\n", "card YAML does not parse"),
+    ("empty.md", "```yaml\n```\n", "card YAML block must be a mapping"),
+    ("list.md", "```yaml\n- 标题: a\n- workdir: b\n```\n", "card YAML block must be a mapping"),
+])
+def test_load_card_reports_an_unusable_card_instead_of_a_traceback(tmp_path, name, text, message):
+    p = tmp_path / name
+    if text is not None:
+        p.write_text(text, encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        pipeline.load_card(str(p))
+    assert str(e.value.code).startswith(f"[FATAL] {message}"), name
+
+
+def test_cli_rejects_unknown_arguments_and_a_dangling_step_flag(tmp_path):
+    c = write_card(tmp_path / "card.md", **BASE)
+    for flags, message in ((["--resum"], "unknown argument(s) ['--resum']"),
+                           (["--step"], "--step needs a step name"),
+                           (["--step", "nope"], "unknown step nope")):
+        with pytest.raises(SystemExit) as e:
+            run(c, *flags)
+        assert message in str(e.value.code), flags
+    assert not (tmp_path / "wd" / ".pipeline_state.json").exists()  # nothing ran
+
+
+@needs("pandas")
+def test_an_unreadable_state_file_is_reported(tmp_path):
+    c = write_card(tmp_path / "card.md", **BASE)
+    assert run(c) == 1
+    (tmp_path / "wd" / ".pipeline_state.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        run(c)
+    assert "is unreadable" in str(e.value.code) and "remove it or run with --reset" in str(e.value.code)
+    assert run(c, "--reset") == 1  # the way out works
+    (tmp_path / "wd" / ".pipeline_state.json").write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        run(c)
+    assert "is not a JSON object" in str(e.value.code)
+
+
 # ------------------------------------------------------------------ gates
 @pytest.mark.parametrize("signature, signed", [
     ("空", False), ("", False), (None, False), ("   ", False), ("李雷 2026-09-12", True), ("signed-off", True)])
@@ -166,9 +207,10 @@ def test_rerun_resumes_at_the_gate_without_replaying_done_steps(tmp_path, capsys
     assert len(count.read_text().splitlines()) == 1
     capsys.readouterr()
 
-    assert run(c) == 1  # G1 still unsigned: nothing replayed, the gate is asked again
+    assert run(c) == 1  # G1 still unsigned: the author's scripts are not replayed, every check runs again
     out = capsys.readouterr().out
-    assert out.count("[skip] ") == len(pipeline.STEPS) - 1 and "echo run" not in out
+    assert out.count("[skip] ") == len(pipeline.MEMOIZED) and "echo run" not in out
+    assert "[gate0] signed off: tester 2026" in out and "[number_check]" in out and "[format_check]" in out
 
     assert run(write_card(c, **{**BASE, "data_step": "echo run >> count.txt", "G1_放行": "tester 2026"})) == 0
     out = capsys.readouterr().out
@@ -184,9 +226,42 @@ def test_reset_reruns_from_scratch(tmp_path, fake_cli):
     run(c)
     run(c)
     assert len(count.read_text().splitlines()) == 1
-    assert run(c, "--reset") == 1  # state wiped: everything replays, then pauses at gate1 as before
+    assert run(c, "--reset") == 1  # state wiped: the scripts replay too, then it pauses at gate1 as before
     assert len(count.read_text().splitlines()) == 2
     assert state(tmp_path / "wd")["done"] == pipeline.STEPS[:-1]
+
+
+@needs("pandas")
+def test_reset_does_not_destroy_the_draft(tmp_path):
+    c = write_card(tmp_path / "card.md", **BASE)
+    assert run(c) == 1
+    md = tmp_path / "wd" / "draft" / "初稿骨架.md"
+    writing = "# my paper\n\nwritten by hand over the weekend\n"
+    md.write_text(writing, encoding="utf-8")
+    assert run(c, "--reset") == 1  # the HALT message itself suggests --reset
+    assert md.read_text(encoding="utf-8") == writing
+
+
+@needs("pandas", "docx", "matplotlib")
+def test_checks_rerun_on_every_pass_so_nothing_reaches_g1_unaudited(tmp_path, capsys):
+    """A check that had nothing to check (skeleton draft, no results, no final docx) must not be
+    cached as done: once the files exist, the next pass has to look at them."""
+    c = write_card(tmp_path / "card.md", **BASE)
+    assert run(c) == 1  # first pass: skeleton draft, no results, no final docx
+    out = capsys.readouterr().out
+    assert "[number_check] draft is still a skeleton (GLM_FILL unfilled) — pass" in out
+    assert "[report] no results/*.csv — skipped" in out
+
+    draft = tmp_path / "wd" / "draft"  # the author now estimates, writes, and produces the final docx ...
+    write_results(tmp_path / "wd" / "results" / "r.csv", [ROW])
+    (draft / "draft.md").write_text("the coefficient is -0.103 (t = 1.1, p = 0.27)\n", encoding="utf-8")
+    make_docx(draft / "final.docx", heading=False)
+    assert run(c) == 1  # ... and reruns: the same checks now see all of it
+    out = capsys.readouterr().out
+    assert "[number_check] OK: all 3 numbers traceable" in out  # the filled draft, not the skeleton
+    assert "[format_check] FAIL: 1 issue(s)" in out and "final.docx: no Heading styles" in out
+    assert (draft / "table1.tex").exists() and "[report] -> rc=0" in out
+    assert state(tmp_path / "wd")["failed"] == "format_check" and "===== gate1" not in out
 
 
 def test_step_runs_one_step_and_bypasses_the_gates(tmp_path):
@@ -320,6 +395,9 @@ def test_lint_step(tmp_path, fake_cli):
     rc["design"] = 0
     call, ok, last = argv({"n_clusters": 70})
     assert ok is True and last == "[lint] CLEAN/WARN" and call[3:] == ["--n-clusters", "70"]
+    cfg = {"n_clusters": 70, "results": "events.csv", "pre_pattern": r"t(?P<k>[+-]\d+)"}  # PRETREND from the pipeline
+    argv(cfg)
+    assert calls[-1][3:] == ["--n-clusters", "70", "--results", "events.csv", "--pre-pattern", r"t(?P<k>[+-]\d+)"]
 
 
 def test_lint_step_runs_econ_design_for_real(tmp_path):
@@ -336,6 +414,12 @@ def test_lint_step_runs_econ_design_for_real(tmp_path):
     cfg = {"n_clusters": 12, "treatment": "staggered", "script": "my scripts/bad study.do"}
     assert pipeline.step_lint(card(tmp_path, lint_config=cfg), st) is False
     assert st["log"] == ["[lint] FLAG ✖ halt"]
+    for events, ok in (("events_clean.csv", True), ("events_bad.csv", False)):  # PRETREND needs --results
+        shutil.copy(os.path.join(demo, events), scripts / "events.csv")
+        cfg = {"n_clusters": 230, "treatment": "staggered", "script": "my scripts/good study.do", "results": "my scripts/events.csv"}
+        st = fresh()
+        assert pipeline.step_lint(card(tmp_path, lint_config=cfg), st) is ok, events
+        assert st["log"] == ["[lint] CLEAN/WARN" if ok else "[lint] FLAG ✖ halt"]
 
 
 def test_report_step(tmp_path, fake_cli):
@@ -355,16 +439,31 @@ def test_report_step(tmp_path, fake_cli):
 
 def test_draft_step_writes_both_skeletons(tmp_path):
     st = fresh()
-    c = card(tmp_path, 标题="Housing and consumption", 一句话发现="MPC out of housing wealth",
+    c = card(tmp_path, 标题="Housing & consumption (2003-2007)", 一句话发现="MPC out of housing wealth",
              识别策略="province by quarter FE")
     assert pipeline.step_draft(c, st) is True
     md = (tmp_path / "draft" / "初稿骨架.md").read_text(encoding="utf-8")
     tex = (tmp_path / "draft" / "初稿骨架.tex").read_text(encoding="utf-8")
-    assert md.startswith("# Housing and consumption\n")
+    assert md.startswith("# Housing & consumption (2003-2007)\n")  # markdown needs no escaping
     assert "<!--GLM_FILL: 贡献陈述 MPC out of housing wealth；" in md
     assert "<!--GLM_FILL: province by quarter FE；变异来源；" in md
-    assert "\\title{Housing and consumption}" in tex and "\\input{table1}" in tex and tex.rstrip().endswith("\\end{document}")
+    assert "\\title{Housing \\& consumption (2003-2007)}" in tex  # LaTeX does
+    assert "\\input{table1}" in tex and tex.rstrip().endswith("\\end{document}")
     assert st["log"][1].endswith("(compile on Overleaf; \\input embeds the table)")
+
+
+def test_draft_step_never_overwrites_an_existing_draft(tmp_path):
+    c = card(tmp_path)
+    assert pipeline.step_draft(c, fresh()) is True
+    md, tex = tmp_path / "draft" / "初稿骨架.md", tmp_path / "draft" / "初稿骨架.tex"
+    md.write_text("# my paper\n\nwritten by hand\n", encoding="utf-8")
+    before = tex.read_bytes()
+    st = fresh()
+    assert pipeline.step_draft(c, st) is True
+    assert md.read_text(encoding="utf-8") == "# my paper\n\nwritten by hand\n"
+    assert tex.read_bytes() == before
+    assert st["log"] == [f"[draft] {md} already exists — kept (delete it to regenerate)",
+                         f"[draft] {tex} already exists — kept (delete it to regenerate)"]
 
 
 # ------------------------------------------------------------------ audit: data_audit
@@ -413,6 +512,7 @@ def test_data_audit_halts_on_anomalies(tmp_path):
     cases = {
         "id,x\n1,\n2,\n": "max missing 100%",
         "id,x\n1,2\n1,2\n2,3\n": "dup rows 1",
+        "id,x\n": "0 rows",  # a header-only file used to pass every test vacuously
     }
     for text, note in cases.items():
         ok, st = audit(tmp_path, {"bad.csv": text})
@@ -429,14 +529,14 @@ def test_data_audit_halts_on_anomalies(tmp_path):
 
 
 # ------------------------------------------------------------------ audit: number_check
-def numcheck(tmp_path, text, rows=None, name="draft.md"):
+def numcheck(tmp_path, text, rows=None, name="draft.md", **fields):
     draft = tmp_path / "draft"
     draft.mkdir(exist_ok=True)
     (draft / name).write_text(text, encoding="utf-8")
     if rows is not None:
         write_results(tmp_path / "results" / "r.csv", rows)
     st = fresh()
-    return pipeline.step_number_check(card(tmp_path), st), st
+    return pipeline.step_number_check(card(tmp_path, **fields), st), st
 
 
 @needs("pandas")
@@ -471,7 +571,24 @@ def test_number_check_halts_on_an_orphan_number(tmp_path):
     assert ok is False and st["failed"] == "number_check"
     assert st["log"] == ["[number_check] FAIL: 1 number(s) not traceable — halting:",
                          "      orphans: 9.99",
-                         "      (fix the numbers, or document an exemption on the card and rerun)"]
+                         "      (fix the numbers, or list them in number_check_exempt on the card and rerun)"]
+
+
+@needs("pandas")
+def test_number_check_honours_an_exemption_list_on_the_card(tmp_path):
+    # the FAIL message used to point at a card exemption that did not exist
+    text = "descriptives: mean income 3.5, R-squared 0.85; coefficient -0.103"
+    ok, st = numcheck(tmp_path, text, ROWS[:1])
+    assert ok is False and "orphans: 0.85, 3.5" in st["log"][1]
+    ok, st = numcheck(tmp_path, text, ROWS[:1], number_check_exempt=[3.5, "0.85"])
+    assert ok is True and st["failed"] is None
+    # what the exemption let through is on record
+    assert st["log"] == [("[number_check] OK: all 3 numbers traceable (2 exempted on the card [0.85, 3.5]; "
+                          "pool includes 2 recomputed t/p, statcheck-style)")]
+    ok, st = numcheck(tmp_path, text, ROWS[:1], number_check_exempt=[3.5])  # a partial list leaves the rest flagged
+    assert ok is False and "orphans: 0.85" in st["log"][1]
+    ok, st = numcheck(tmp_path, text, ROWS[:1], number_check_exempt="3.5")  # a bare string is iterated character by character
+    assert ok is False and st["failed"] == "number_check"
 
 
 @needs("pandas")
