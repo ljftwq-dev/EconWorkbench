@@ -32,7 +32,7 @@ flowchart TD
 | `design/` | `econ-design` | 解读系数之前先给研究设计做 lint：聚类太少、交叠 DID 用 TWFE、预趋势 | v2.0 |
 | `pipeline/` | `econ-pipeline` | spec2paper 编排器：卡片进、referee-ready 初稿出——两道人签名门控、失败停机、CI 模式 | v4.0 |
 
-所有 CLI 都有 0/1 退出码——任何一个模块都可以直接接进 CI、Makefile 或 SDD 流水线当发布门用。
+所有 CLI 的退出码：通过 0，FAIL / FLAG / 停机 1，2 表示根本没跑起来（调用方式不对、输入读不了）。任何一个模块都可以直接接进 CI、Makefile 或 SDD 流水线当发布门用。
 
 ---
 
@@ -126,7 +126,9 @@ EconWorkbench design lint | clusters: 70 | timing: unknown
 RESULT: CLEAN
 ```
 
-三条确定性规则，每条带修复动作和引文：`CLUSTER`（<30 FLAG / 30–49 WARN → wild cluster bootstrap）、`STAGGER`（交叠 DID 用 TWFE → Callaway-Sant'Anna / Sun-Abraham）、`PRETREND`（前期漂移 → 联合检验 + Rambachan & Roth 敏感性）。
+三条确定性规则，每条带修复动作和引文：`CLUSTER`（<30 FLAG / 30–49 WARN → wild cluster bootstrap）、`STAGGER`（交叠 DID 用 TWFE → Callaway-Sant'Anna / Sun-Abraham）、`PRETREND`（≥2 个前期系数在 5% 水平显著、连续三步及以上的单调漂移，或"联合"统计量超过 χ² 临界值 → 估计器自带的联合检验 + Rambachan & Roth 敏感性）。
+
+这个"联合"统计量是有意走的捷径，不是 Wald 检验：前期系数上的 `W = Σ(est/se)²` 忽略了系数之间的协方差，只有它们互不相关时才服从 χ²(k)。被它拒绝，应理解为"去跑一次真正的联合检验"（Stata `test`、R `car::linearHypothesis`，或 `did` 自己打印的 Wald 预检验），而不是替代。
 
 ## 第 5 站 · 期刊级三线表（v1.2）
 
@@ -170,7 +172,7 @@ panel_final.csv            1740 rows x 7 cols
 [data_audit] OK: 13 CSVs pass (1 exempt)
 ```
 
-**数字审查（statcheck 式）** —— 初稿里每个数字必须溯源到 `results/`：要么是原值，**要么能重算出来**（est/se → t，正态近似 → p）。编造的数字当场停机。测试时真实发生过：
+**数字审查（statcheck 式）** —— `draft/*.md` 里每个*带小数点*的数字必须溯源到 `results/*.csv`：要么是原值，**要么能重算出来**（est/se → t，正态近似 → p）。对不上任何值的数字会让流水线停机。测试时真实发生过：
 
 ```
 测试稿写着："系数 -0.103（t = 1.1, p 实为 0.27）；另有个编造的 t = 9.99"
@@ -178,9 +180,11 @@ panel_final.csv            1740 rows x 7 cols
       orphans: 9.99
 ```
 
-（-0.103 溯源到 CSV；t=1.1 和 p=0.27 由 est/se **重算**放行；9.99 哪儿都找不到 → 停机。`p < .05` 这类阈值表述自动豁免。）
+（-0.103 溯源到 CSV；t=1.1 和 p=0.27 由 est/se **重算**放行；9.99 哪儿都找不到 → 停机。`p < .05`、`p < 0.05` 这类阈值表述自动豁免。）
 
-**格式审查** —— 成稿 docx 检查字体统一、Heading 样式、表格存在；只审文件名含 `成稿`/`final` 的文件，不打扰中间稿。
+它**不是**什么：这是一次"在不在池子里"的检查。一个数字的绝对值四舍五入到 2 位*或* 3 位小数后，只要等于 `results/` 下任意 CSV 的任意数值列里的某个值（或重算出的 t / p），就算通过。它不检查数字是不是挂在正确的系数上（把标准误当 t 值写也能通过），抓不到碰巧和池子里某个值相同的编造数字，也不扫整数、`.tex` 初稿和 `draft/*.md` 以外的文件。statcheck 是用报告出的统计量重算 p 值、再和报告的 p 值比对；这里的审查只是把值归池。它抓的是"哪儿都对不上"的编造数字——不等于每个数字都对的证明。
+
+**格式审查** —— 成稿 docx 检查字体统一、Heading 样式、至少有一张表；只审文件名含 `成稿`/`final` 的文件，不打扰中间稿。字体只比较带直接格式的文本段（run）：样式继承来的字体和中文字体不参与比较。
 
 ## 第 8 站 · 签 G1——然后永远保持绿
 
@@ -205,9 +209,11 @@ panel_final.csv            1740 rows x 7 cols
 | `aligned` | 容差内一致 | Δ系数 ≤ 1e-6，ΔSE/SE ≤ 1e-4，Δp ≤ 1e-4 |
 | `FAIL` | 显著性翻转或超出容差 | — 退出码 1 |
 
+每一行是对第一份 CSV 的三项检验：`|Δ估计| ≤ 1e-6`（绝对）、`|ΔSE| / SE_基准 ≤ 1e-4`（相对基准 SE）、`|Δp| ≤ 1e-4`（绝对）；三项都在 1e-10 以内记 `bit-exact`。5% 显著性判定翻转，即使在容差内也算 FAIL。term 集合不一致时，CLI 打印 `[WARN]`、只比对共同的 term——只在一份实现里出现的 term 不会被比较（完全没有共同 term → FAIL）。等级名称沿用 StatsPAI 的 parity index，阈值是本包自己的（StatsPAI 的 `bit-exact` 预算是相对误差 1e-6）。
+
 ## 示例
 
-- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) —— Callaway & Sant'Anna (2021) 三语言复现：R↔Python 全部 8 个量 bit-exact，R↔Stata aligned（Δ≈1e-7），overall ATT 与原论文一致。
+- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) —— Callaway & Sant'Anna (2021) 三语言复现。对仓库里提交的结果 CSV：R↔Python 全部 8 个量 `bit-exact`（最大 Δ 3.7e-14），R↔Stata `aligned`（Δestimate 最大 4.6e-8、ΔSE 7.4e-9、Δp 1.1e-6），三者的简单聚合 ATT 均为 −0.0399513。7 个处理后 group-time ATT 与 [`did` 包教程](https://bcallaway11.github.io/did/articles/did-basics.html)里的表在 4 位小数上一致。
 - [`examples/bai_perron_breakpoints/`](examples/bai_perron_breakpoints/) —— 手写精确 DP vs `strucchange`：对拍本身抓出两个真 bug 后 PASS (bit-exact)。
 - [`examples/design_demo/`](examples/design_demo/) —— 坏研究踩中全部三条 lint 规则；好研究返回 CLEAN。
 - [`examples/pipeline_demo/`](examples/pipeline_demo/) —— 可跑的流水线卡片 + CI 模板。真实运行全程实录：[docs/showcase.md](docs/showcase.md)。
@@ -215,7 +221,18 @@ panel_final.csv            1740 rows x 7 cols
 ## 它*不*做什么
 
 - 它验证不了你的**识别策略**——错误模型的两个实现会完美一致。`design/` 只 lint 审稿人 checklist 常见项，识别判断权在你。
+- 门控只检查卡片上的字段非空：`G0_放行: 随便写` 就能打开 G0，没人核实是谁签的。`econ-pipeline --step 名称` 单跑一步、完全不过门控——它是为重试失败步骤准备的。
+- CI 重新评判的是你提交进仓库的结果 CSV。它不会替你重跑 R / Stata / Python 的估计程序，所以 `examples/cs2021_mpdta` 在 CI 里是绿的，意思是"这三份存下来的结果文件互相一致"，不是"三个程序又跑了一遍"。
 - 它不是论文工厂。漏斗只提问，门控只认人的签名。批量灌水、自动投稿明确排除在外。
+
+## 状态
+
+哪些真的验证过、怎么验证的（数字对应 `CHANGELOG.md` 里 `Unreleased` 的状态）：
+
+- **单元测试**：`tests/` 共 84 个 pytest 测试——crosscheck 的判定规则与 term 集合处理、三条 lint 规则与 χ² 临界值（用数值积分出的卡方分布核对）、流水线的两道门控、状态落盘与续跑、三重审查，以及把表渲染到临时目录。仓库克隆下来直接 `pytest` 即可；其中 59 个只依赖标准库加 `pyyaml`，另外 25 个需要 `pandas` / `python-docx` / `matplotlib`，缺的时候会跳过并写明原因。
+- **CI**（`.github/workflows/ci.yml`）：ubuntu-latest，Python 3.10 与 3.12——先对提交的示例 CSV 跑冒烟步骤，再跑 `pytest`。冒烟步骤重新评判的是 `examples/cs2021_mpdta/*_results.csv`，**不会**重跑估计程序（`cs_r.R` / `cs_py.py` / `cs_stata.do` 需要 R + `did`、Python + StatsPAI、Stata + `csdid`）；`examples/bai_perron_breakpoints` 在 CI 里完全没有跑到。
+- **本地验证过的环境**：只有 Windows + Python 3.14。没测过：macOS、Python 3.9 / 3.11 / 3.13，以及在 Word / WPS 写出来的文档上跑 `format_check`（测试里的 `.docx` 是用 `python-docx` 生成的）。
+- **已知局限**：PNG 预览用的是 matplotlib 的默认字体，标题或 term 名里的中文会显示成空方框（`.tex` 和 `.docx` 输出不受影响）；`econ-report` 不转义 LaTeX 特殊字符，标题和 term 名里的 `&`、`%`、`_`、`#` 需要自己先转义。
 
 ## 相关工作
 

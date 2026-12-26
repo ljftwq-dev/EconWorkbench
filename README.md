@@ -33,7 +33,7 @@ flowchart TD
 | `design/` | `econ-design` | Research-design lint before you interpret a single coefficient: few clusters, staggered DiD on TWFE, pre-trends | v2.0 |
 | `pipeline/` | `econ-pipeline` | The 11-step spec2paper driver: funnel card in, referee-ready skeleton out — two human gates, stop-on-failure, CI mode | v4.0 |
 
-Every CLI exits 0/1, so any module can gate CI, a Makefile, or an SDD pipeline.
+Every CLI exits 0 on pass and 1 on FAIL / FLAG / halt; 2 means it could not run at all (bad invocation, unreadable input). So any module can gate CI, a Makefile, or an SDD pipeline.
 
 ---
 
@@ -127,7 +127,9 @@ EconWorkbench design lint | clusters: 70 | timing: unknown
 RESULT: CLEAN
 ```
 
-Three deterministic rules, each with the fix and the citation: `CLUSTER` (<30 FLAG / 30–49 WARN → wild cluster bootstrap), `STAGGER` (TWFE under staggered adoption → Callaway-Sant'Anna / Sun-Abraham), `PRETREND` (drifting pre-periods → joint test + Rambachan & Roth sensitivity).
+Three deterministic rules, each with the fix and the citation: `CLUSTER` (<30 FLAG / 30–49 WARN → wild cluster bootstrap), `STAGGER` (TWFE under staggered adoption → Callaway-Sant'Anna / Sun-Abraham), `PRETREND` (two or more pre-period coefficients significant at 5%, a monotone drift of three steps or more, or a "joint" statistic above its χ² critical value → the estimator's own joint test + Rambachan & Roth sensitivity).
+
+That "joint" statistic is a deliberate shortcut, not a Wald test: `W = Σ(est/se)²` over the pre-period coefficients ignores their covariances, so it only follows χ²(k) when they are uncorrelated. Read a rejection as a prompt to run the real joint test (Stata `test`, R `car::linearHypothesis`, or the Wald pre-test that `did` itself prints), not as a substitute for it.
 
 ## Stage 5 · Journal-ready tables (v1.2)
 
@@ -171,7 +173,7 @@ panel_final.csv            1740 rows x 7 cols
 [data_audit] OK: 13 CSVs pass (1 exempt)
 ```
 
-**Number audit (statcheck-style)** — every number in the draft must trace back to `results/`, either as an original value **or a recomputed one** (est/se → t, normal approx → p). Fabricated numbers halt the pipeline. This actually happened during testing:
+**Number audit (statcheck-style)** — every *decimal* number in `draft/*.md` must trace back to `results/*.csv`, either as an original value **or a recomputed one** (est/se → t, normal approx → p). A number that matches nothing halts the pipeline. This actually happened during testing:
 
 ```
 draft said: "coefficient -0.103 (t = 1.1, p is 0.27); also a made-up t = 9.99"
@@ -179,9 +181,11 @@ draft said: "coefficient -0.103 (t = 1.1, p is 0.27); also a made-up t = 9.99"
       orphans: 9.99
 ```
 
-(-0.103 traced to the CSV; t = 1.1 and p = 0.27 were *recomputed* from est/se and let through; 9.99 exists nowhere → halt. Threshold idioms like `p < .05` are exempt.)
+(-0.103 traced to the CSV; t = 1.1 and p = 0.27 were *recomputed* from est/se and let through; 9.99 exists nowhere → halt. Threshold idioms like `p < .05` or `p < 0.05` are exempt.)
 
-**Format audit** — the final docx is linted for font uniformity, Heading styles, table presence; only files named `成稿*`/`final*` are audited, so intermediate drafts aren't nagged.
+What this audit is **not**: it is a membership test. A number passes when its absolute value, rounded to 2 *or* 3 decimals, equals some value in any numeric column of any CSV under `results/` (or a recomputed t / p). It does not check that a number is attached to the right coefficient (a standard error quoted as a t-statistic passes), it cannot catch an invented number that happens to coincide with something in the pool, and it does not scan integers, `.tex` drafts, or files outside `draft/*.md`. statcheck recalculates a p-value from the reported statistic and flags a mismatch with the reported p; this audit only pools values. It catches invented numbers that fit nowhere — it is not proof that every number is right.
+
+**Format audit** — the final docx is linted for font uniformity, Heading styles, and the presence of at least one table; only files named `成稿*`/`final*` are audited, so intermediate drafts aren't nagged. Fonts are compared only on runs that carry direct formatting: fonts inherited from styles and East Asian fonts are not compared.
 
 ## Stage 8 · Sign G1 — and stay green forever
 
@@ -206,9 +210,11 @@ This is the "double-entry bookkeeping" for regressions — inspired by a 2026 le
 | `aligned` | Agreement within tolerance | Δcoef ≤ 1e-6, ΔSE/SE ≤ 1e-4, Δp ≤ 1e-4 |
 | `FAIL` | Significance flips or tolerance breached | — exit code 1 |
 
+Each row is three tests against the first CSV: `|Δestimate| ≤ 1e-6` (absolute), `|Δse| / se_reference ≤ 1e-4` (relative to the reference SE), `|Δp| ≤ 1e-4` (absolute); all three within 1e-10 makes it `bit-exact`. A flip of the 5% significance verdict is a FAIL even inside tolerance. If the term sets differ, the CLI prints a `[WARN]` and grades only the common terms — a term that exists in one implementation only is not compared (no common term at all → FAIL). The grade names follow the StatsPAI parity index; the thresholds are this package's own (StatsPAI's `bit-exact` budget is a relative error of 1e-6).
+
 ## Examples
 
-- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) — Callaway & Sant'Anna (2021) replicated three ways; R↔Python bit-exact on all 8 quantities, R↔Stata aligned (Δ≈1e-7), overall ATT matches the published paper.
+- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) — Callaway & Sant'Anna (2021) replicated three ways. On the committed result CSVs: R↔Python `bit-exact` on all 8 quantities (max Δ 3.7e-14), R↔Stata `aligned` (max Δestimate 4.6e-8, ΔSE 7.4e-9, Δp 1.1e-6), and all three report the simple-aggregation ATT as −0.0399513. The seven post-treatment group-time ATTs agree to 4 decimals with the table in the [`did` vignette](https://bcallaway11.github.io/did/articles/did-basics.html).
 - [`examples/bai_perron_breakpoints/`](examples/bai_perron_breakpoints/) — hand-rolled exact-DP Bai-Perron vs `strucchange`: PASS (bit-exact) after the comparison itself caught two real bugs.
 - [`examples/design_demo/`](examples/design_demo/) — the bad study trips all three lint rules; the good one comes back CLEAN.
 - [`examples/pipeline_demo/`](examples/pipeline_demo/) — a runnable pipeline card + CI template. Full transcripts of a real run: [docs/showcase.md](docs/showcase.md).
@@ -216,7 +222,18 @@ This is the "double-entry bookkeeping" for regressions — inspired by a 2026 le
 ## What it does *not* do
 
 - It cannot validate your **identification strategy** — two implementations of a wrong model agree perfectly. `design/` lints the common reviewer checklist; identification judgment stays with you.
+- A gate only checks that a card field is non-empty: `G0_放行: anyone` opens gate 0. Nothing verifies who signed. `econ-pipeline --step NAME` runs a single step without consulting the gates at all — it exists for retrying a failed step.
+- CI re-grades the result CSVs you committed. It cannot re-run R, Stata or Python estimators for you, so a green run on `examples/cs2021_mpdta` means "these three stored result files agree", not "the three programs were run again".
 - It is not a paper factory. The funnel only asks questions; the gates only accept human signatures. Batch production and auto-submission are explicitly out of scope.
+
+## Status
+
+What is actually verified, and how (figures from the state in `CHANGELOG.md` → `Unreleased`):
+
+- **Unit tests**: `tests/` holds 84 pytest tests — the crosscheck grading rules and term-set handling, the three lint rules and the χ² critical values (checked against a numerically integrated chi-square), the pipeline's gates, persisted state, resume logic and three audits, and table rendering into a temp directory. `pytest` runs straight from a checkout; 59 of the tests need only the standard library plus `pyyaml`, the other 25 need `pandas` / `python-docx` / `matplotlib` and are skipped, with a reason, where those are missing.
+- **CI** (`.github/workflows/ci.yml`): ubuntu-latest, Python 3.10 and 3.12 — smoke steps on the committed example CSVs, then `pytest`. The smoke steps re-grade `examples/cs2021_mpdta/*_results.csv`; they do **not** re-run the estimators (`cs_r.R` / `cs_py.py` / `cs_stata.do` need R + `did`, Python + StatsPAI, Stata + `csdid`), and `examples/bai_perron_breakpoints` is not exercised in CI at all.
+- **Verified locally on**: Windows with Python 3.14 only. Not tested: macOS, Python 3.9 / 3.11 / 3.13, and `format_check` on documents written by Word or WPS (the tests build their `.docx` with `python-docx`).
+- **Known limits**: the PNG preview is drawn with matplotlib's default fonts, so CJK text in a title or term name comes out as empty boxes (the `.tex` and `.docx` outputs are fine); `econ-report` does not escape LaTeX special characters, so escape `&`, `%`, `_`, `#` in titles and term names yourself.
 
 ## Related work
 
