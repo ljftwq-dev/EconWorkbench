@@ -1,6 +1,7 @@
 """report: result CSVs -> three-line tables in LaTeX / Word / PNG (written to a temp directory)."""
 import os
 import sys
+import warnings
 
 import pytest
 from helpers import write_results
@@ -120,11 +121,31 @@ def test_png_preview(tmp_path):
         assert f.read(8) == b"\x89PNG\r\n\x1a\n"
 
 
-def test_missing_csv_writes_nothing(tmp_path):
+def test_unusable_csv_is_reported_not_a_traceback(tmp_path, capsys):
+    good = write_results(tmp_path / "good.csv", ROWS)
+    wide = tmp_path / "wide.csv"
+    wide.write_text("term,estimate,se\nx,1,0.1\n", encoding="utf-8")
     out = str(tmp_path / "t")
-    with pytest.raises(FileNotFoundError):
-        report.main(csvs(tmp_path)[:1] + [str(tmp_path / "nope.csv"), "--out", out, "--format", "tex"])
-    assert not os.path.exists(out + ".tex")
+    for bad, why in ((tmp_path / "nope.csv", "No such file"), (wide, "missing column(s) pvalue")):
+        assert report.main([str(good), str(bad), "--out", out, "--format", "tex"]) == 1, bad
+        out_text = capsys.readouterr().out
+        assert out_text.startswith(f"[FAIL] {bad}: not a usable result CSV (") and why in out_text, bad
+    assert not os.path.exists(out + ".tex")  # nothing is written from a half-read input
+
+
+def test_png_renders_cjk_text_when_a_cjk_font_is_installed(tmp_path):
+    pytest.importorskip("matplotlib", reason="matplotlib missing (pip install econworkbench[report])")
+    pytest.importorskip("docx", reason="python-docx missing (pip install econworkbench[report])")
+    if report.cjk_fallback() is None:
+        pytest.skip("no installed font carries CJK glyphs: the PNG preview would show empty boxes")
+    files = [write_results(tmp_path / "r.csv", [("ln_房价", -0.103, 0.0936, 0.271), ("常数项", 1.5, 0.2, 0.005)])]
+    out = str(tmp_path / "table1")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert report.main(files + ["--title", "表1 主回归", "--out", out, "--format", "png"]) == 0
+    assert not [w for w in caught if "missing from font" in str(w.message)]  # the CN README's own example
+    with open(out + ".png", "rb") as f:
+        assert f.read(8) == b"\x89PNG\r\n\x1a\n"
 
 
 def test_committed_example_table_tex_is_what_the_code_produces(root, tmp_path):

@@ -38,9 +38,27 @@ def build_parser():
 def load(path):
     rows = []
     with open(path, newline="", encoding="utf-8-sig") as f:
-        for r in csv.DictReader(f):
+        reader = csv.DictReader(f)
+        missing = [c for c in ("term", "estimate", "se", "pvalue") if c not in (reader.fieldnames or [])]
+        if missing:
+            raise ValueError(f"missing column(s) {', '.join(missing)}")
+        for r in reader:
             rows.append((r["term"].strip(), float(r["estimate"]), float(r["se"]), float(r["pvalue"])))
     return rows
+
+
+# matplotlib's default fonts carry no CJK glyphs; the first of these that is installed is appended to each
+# text's family list, and matplotlib (>= 3.6) falls back to it glyph by glyph
+CJK_FONTS = ("Microsoft YaHei", "SimSun", "SimHei", "PingFang SC", "Songti SC", "STSong", "Hiragino Sans GB",
+             "Noto Serif CJK SC", "Noto Sans CJK SC", "Source Han Serif SC", "Source Han Sans SC",
+             "WenQuanYi Micro Hei", "Arial Unicode MS", "Unifont")
+
+
+def cjk_fallback():
+    """Name of the first installed font that can draw Chinese/Japanese/Korean, else None."""
+    from matplotlib import font_manager
+    installed = {f.name for f in font_manager.fontManager.ttflist}
+    return next((f for f in CJK_FONTS if f in installed), None)
 
 
 def stars(p):
@@ -56,7 +74,11 @@ def main(argv=None):
 
     models = []
     for p in args.csvs:
-        models.append((os.path.splitext(os.path.basename(p))[0], load(p)))
+        try:
+            models.append((os.path.splitext(os.path.basename(p))[0], load(p)))
+        except (OSError, ValueError) as e:
+            print(f"[FAIL] {p}: not a usable result CSV ({e})")
+            return 1
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)  # --out may name a new directory
     terms = [t for t, *_ in models[0][1]]
     d = args.decimals
@@ -186,14 +208,15 @@ def main(argv=None):
         ax.set_xlim(0, 1 + len(models))
         ax.set_ylim(-1.3, n_rows + 1)
         ax.axis("off")
+        cjk = [f] if (f := cjk_fallback()) else []  # else a CJK title or term name renders as empty boxes
         if args.title:
-            ax.set_title(args.title, fontsize=12, pad=14)
+            ax.set_title(args.title, fontsize=12, pad=14, family=["sans-serif"] + cjk)
 
         def draw_row(y, vals, bold=False, size=10):
             for j, v in enumerate(vals):
                 ax.text(j + 0.02, y, v, fontsize=size,
                         fontweight="bold" if bold else "normal",
-                        ha="left", va="center", family="serif")
+                        ha="left", va="center", family=["serif"] + cjk)
 
         draw_row(n_rows + 0.35, header, bold=True)
         for i, row_vals in enumerate(cell_text):
