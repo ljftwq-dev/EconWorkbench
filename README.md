@@ -33,7 +33,7 @@ flowchart TD
 | `design/` | `econ-design` | Research-design lint before you interpret a single coefficient: few clusters, staggered DiD on TWFE, pre-trends | v2.0 |
 | `pipeline/` | `econ-pipeline` | The 11-step spec2paper driver: funnel card in, referee-ready skeleton out — two human gates, stop-on-failure, CI mode | v4.0 |
 
-Every CLI exits 0 on pass and 1 on FAIL / FLAG / halt; 2 means it could not run at all (bad invocation, unreadable input). So any module can gate CI, a Makefile, or an SDD pipeline.
+Every CLI exits 0 on pass and 1 on FAIL / FLAG / halt — and also when it cannot read its input; `econ-design` (and `argparse` in all of them) uses 2 for "could not run at all". A non-zero exit always means "do not proceed", so any module can gate CI, a Makefile, or an SDD pipeline.
 
 ---
 
@@ -216,9 +216,11 @@ Each row is three tests against the first CSV: `|Δestimate| ≤ 1e-6` (absolute
 
 `econ-crosscheck --json` prints the same verdict as one JSON document — every value, every gap, the tolerances, the terms that were not compared — for programs; the exit code does not change. In the text output each summary line carries the pair's largest gaps (`max d_coef 4.6e-8, d_se/se 3.2e-7, d_p 1.1e-6`).
 
+This is not the usual `atol + rtol·|reference|` test (as in `numpy.testing.assert_allclose`). The coefficient tolerance is absolute and therefore depends on the scale of your variables: with coefficients in the thousands, 1e-6 is a relative 1e-9; with coefficients around 1e-7 it is met by a two-fold disagreement. Rescale, or pass a tolerance that fits your units.
+
 ## Examples
 
-- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) — Callaway & Sant'Anna (2021) replicated three ways. On the committed result CSVs: R↔Python `bit-exact` on all 8 quantities (max Δ 3.7e-14), R↔Stata `aligned` (max Δestimate 4.6e-8, ΔSE 7.4e-9, Δp 1.1e-6), and all three report the simple-aggregation ATT as −0.0399513. The seven post-treatment group-time ATTs agree to 4 decimals with the table in the [`did` vignette](https://bcallaway11.github.io/did/articles/did-basics.html). What is and is not checked: [`examples/cs2021_mpdta/README.md`](examples/cs2021_mpdta/README.md).
+- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) — Callaway & Sant'Anna (2021) replicated three ways. On the committed result CSVs: R↔Python `bit-exact` on all 8 quantities (max Δ 3.7e-14), R↔Stata `aligned` (max Δestimate 4.6e-8, ΔSE 7.4e-9, Δp 1.1e-6), and all three report the simple-aggregation ATT as −0.0399513. The seven post-treatment group-time ATTs agree to 4 decimals with the table in the [`did` vignette](https://bcallaway11.github.io/did/articles/did-basics.html). The full verdict is committed as [`verdict.json`](examples/cs2021_mpdta/verdict.json) and a test keeps it equal to a fresh run. What is and is not checked: [`examples/cs2021_mpdta/README.md`](examples/cs2021_mpdta/README.md).
 - [`examples/bai_perron_breakpoints/`](examples/bai_perron_breakpoints/) — hand-rolled exact-DP Bai-Perron vs `strucchange`: PASS (bit-exact) after the comparison itself caught two real bugs.
 - [`examples/design_demo/`](examples/design_demo/) — the bad study trips all three lint rules; the good one comes back CLEAN.
 - [`examples/pipeline_demo/`](examples/pipeline_demo/) — a runnable pipeline card + CI template. Full transcripts of a real run: [docs/showcase.md](docs/showcase.md).
@@ -234,10 +236,10 @@ Each row is three tests against the first CSV: `|Δestimate| ≤ 1e-6` (absolute
 
 What is actually verified, and how (figures from the state in `CHANGELOG.md` → `Unreleased`):
 
-- **Unit tests**: `tests/` holds 105 pytest tests — the crosscheck grading rules and term-set handling, the three lint rules and the χ² critical values (checked against a numerically integrated chi-square), the pipeline's gates, persisted state, resume logic and three audits, and table rendering into a temp directory. `pytest` runs straight from a checkout; 75 of the tests need only the standard library plus `pyyaml`, the other 30 need `pandas` / `python-docx` / `matplotlib` and are skipped, with a reason, where those are missing.
+- **Unit tests**: `tests/` holds 110 pytest tests — the crosscheck grading rules and term-set handling, the three lint rules and the χ² critical values (checked against a numerically integrated chi-square), the pipeline's gates, persisted state, resume logic and three audits, table rendering into a temp directory, and the documentation's own claims (exit codes, tolerance defaults, the committed example verdict and table). `pytest` runs straight from a checkout; 79 of the tests need only the standard library plus `pyyaml`, the other 31 need `pandas` / `python-docx` / `matplotlib` and are skipped, with a reason, where those are missing.
 - **CI** (`.github/workflows/ci.yml`): ubuntu-latest, Python 3.10 and 3.12 — smoke steps on the committed example CSVs, then `pytest`. The smoke steps re-grade `examples/cs2021_mpdta/*_results.csv`; they do **not** re-run the estimators (`cs_r.R` / `cs_py.py` / `cs_stata.do` need R + `did`, Python + StatsPAI, Stata + `csdid`), and `examples/bai_perron_breakpoints` is not exercised in CI at all.
 - **Verified locally on**: Windows with Python 3.14 only. Not tested: macOS, Python 3.9 / 3.11 / 3.13, and `format_check` on documents written by Word or WPS (the tests build their `.docx` with `python-docx`).
-- **Known limits**: the PNG preview is drawn with matplotlib's default fonts, so CJK text in a title or term name comes out as empty boxes (the `.tex` and `.docx` outputs are fine). `econ-report` escapes LaTeX special characters in term and model names; `--title` is inserted verbatim, so escape `&`, `%`, `_`, `#` there yourself.
+- **Known limits**: the PNG preview uses matplotlib's default fonts plus, if one is installed, the first CJK-capable font it finds (Microsoft YaHei, SimSun, PingFang, Noto CJK, ...). Without such a font, CJK text in a title or term name comes out as empty boxes (the `.tex` and `.docx` outputs are never affected). `econ-report` escapes LaTeX special characters in term and model names; `--title` is inserted verbatim, so escape `&`, `%`, `_`, `#` there yourself.
 
 ## Related work
 

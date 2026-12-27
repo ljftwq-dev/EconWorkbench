@@ -25,6 +25,12 @@ Versions are not bumped here — a release is the author's call.
   reached from the pipeline; before, only `n_clusters` / `treatment` / `script` were passed on.
 - `examples/cs2021_mpdta/README.md` — what the example compares, the measured gaps, which published table the
   numbers reproduce, what CI does and does not re-run, and which versions are not recorded.
+- `examples/cs2021_mpdta/verdict.json` — the `--json` verdict for the committed example CSVs. `tests/test_docs.py`
+  fails if a fresh run differs from it, and pins the exit-code rule of all four CLIs.
+- `econ-report` PNG preview falls back to an installed CJK-capable font (Microsoft YaHei, SimSun, PingFang, Noto CJK,
+  Source Han, ...) for glyphs matplotlib's default fonts lack. `--title "表1"` — the CN README's own example —
+  rendered as empty boxes before. Without such a font the boxes are back; the `.tex` / `.docx` outputs never
+  depended on it.
 - `econ-report --out DIR/table` and `econ-design --out DIR/report.md` create a missing `DIR`
   (before: `FileNotFoundError` traceback). `econ-pipeline` no longer needs its own work-around for that.
 
@@ -54,7 +60,10 @@ Versions are not bumped here — a release is the author's call.
   be ignored silently) and `--step` without a name.
 - `econ-crosscheck` prints `[FAIL] <file>: not a usable result CSV (...)` for a missing file, a missing
   column or a term that appears twice, instead of a traceback (a duplicate term used to be silently
-  overwritten by its last row).
+  overwritten by its last row). `econ-report` does the same for a missing file or column (exit code 1).
+- The README states the exit codes as the code has them: 0 pass, 1 FAIL / FLAG / halt or input the tool
+  could not read, 2 only from `econ-design`'s own input errors and from `argparse` (the README used to
+  say "Every CLI exits 0/1"). No code changed for this; `tests/test_docs.py` pins the rule.
 - `format_check`: a final docx with no table fails the audit. The docstring and README already promised
   "table presence"; the table count was logged but never used.
 - `design.chi2_95(df)` raises `ValueError` for `df < 1` (before: silently returned the last table entry).
@@ -87,7 +96,8 @@ Versions are not bumped here — a release is the author's call.
     decimals — with an explicit list of what it does not check ("Fabricated numbers halt the pipeline" was too broad);
   - the PRETREND joint statistic is labelled a diagonal approximation that ignores covariances;
   - exit codes (0 / 1 / 2), the exact verdict formula, the `[WARN]`-only handling of differing term sets,
-    NaN handling, `--json`;
+    NaN handling, `--json`, and the fact that the coefficient tolerance is absolute and therefore
+    scale-dependent (unlike `atol + rtol·|reference|`);
   - what the gates do not verify, that `--step` bypasses them, that CI re-grades committed CSVs rather than
     re-running estimators, and what a rerun does and does not repeat;
   - a new **Status** section (tests, CI matrix, what was and was not verified, known limits);
@@ -95,4 +105,5 @@ Versions are not bumped here — a release is the author's call.
     group-time ATTs vs. the `did` vignette) instead of "overall ATT matches the published paper".
 - `docs/showcase.md` says which of its transcripts come from the prototype driver (`python driver.py`,
   `--resume`, Chinese prompts) and what the current CLI prints instead.
+- `ROADMAP.md`: the v2.0 line calls the pre-trend statistic what it is (covariance-free "joint" chi2).
 - `.gitignore`: `.pytest_cache/`.
