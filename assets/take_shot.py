@@ -7,8 +7,11 @@ import win32gui, win32con
 from PIL import ImageGrab
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-DIR = r"C:\Users\32858\AppData\Local\Temp\stata_smoke\cs"
-OUT = r"C:\Users\32858\Desktop\.deepseek\程序\EconCrosscheck\assets\triple_crosscheck_cs2021.png"
+# 用法: python assets/take_shot.py <跑完三软件的目录> [输出 png]
+#   目录里要有 show_r.R、show_py.py、cs_stata.log、stata_results.csv；输出默认写到本脚本旁边。
+DIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
+OUT = os.path.abspath(sys.argv[2] if len(sys.argv) > 2
+                      else os.path.join(os.path.dirname(os.path.abspath(__file__)), "triple_crosscheck_cs2021.png"))
 
 r_cmd = (
     "try { $Host.UI.RawUI.WindowTitle='R 4.6.1 - did (Callaway-Sant''Anna 2021)';"
