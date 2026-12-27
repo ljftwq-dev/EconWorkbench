@@ -686,6 +686,10 @@ def test_examples_pipeline_demo_card(tmp_path, capsys):
     demo = tmp_path / "demo"
     shutil.copytree(DEMO, demo)
     c = str(demo / "demo_card.md")
+    # CI 的冒烟步骤会就地签掉仓库里的卡片并留下 smoke_wd；拷贝过来后先还原，测试不依赖工作区的状态
+    shutil.rmtree(demo / "smoke_wd", ignore_errors=True)
+    unsigned = (demo / "demo_card.md").read_text(encoding="utf-8").replace("G0_放行: ci-bot 2026", "G0_放行: 空")
+    (demo / "demo_card.md").write_text(unsigned, encoding="utf-8")
     assert run(c) == 1
     assert "[STOP] pipeline halted at gate0 (state saved; rerun to resume)" in capsys.readouterr().out
     text = (demo / "demo_card.md").read_text(encoding="utf-8")
