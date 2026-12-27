@@ -7,7 +7,7 @@ employment, 2003–2007). What is checked here, and what is not:
 
 | | Checked | Not checked |
 |---|---|---|
-| the three **stored** result files agree | yes — CI re-grades them on every push to `main` and in pull requests; `tests/test_crosscheck.py` pins the counts | the estimators are **not** re-run in CI (that needs R + `did`, Python + `StatsPAI`, Stata + `csdid`) |
+| the three **stored** result files agree | yes — CI re-grades them on every push to `main` and in pull requests; `tests/test_crosscheck.py` pins the counts and `tests/test_docs.py` pins the committed `verdict.json` | the estimators are **not** re-run in CI (that needs R + `did`, Python + `StatsPAI`, Stata + `csdid`) |
 | the R numbers reproduce a published table | yes — the seven post-treatment ATT(g,t) match the [`did` vignette](https://bcallaway11.github.io/did/articles/did-basics.html) to its 4 printed decimals (`test_example_cs2021_agrees_with_the_did_vignette`) | the vignette prints **bootstrap** SEs with simultaneous bands, the SEs here are analytical: SEs are not comparable |
 | the simple-aggregation ATT | all three files round to −0.0399513 | no source for that number was available while writing this file — add the table reference if you have it |
 
@@ -45,13 +45,18 @@ RESULT: PASS (aligned) — all implementations agree ...
 ```
 
 `--json` prints the same verdict as one document (every value, every gap, the tolerances) for
-programs; the exit code is unchanged (0 here).
+programs; the exit code is unchanged (0 here). That document, for these files, is committed as
+[`verdict.json`](verdict.json): `tests/test_docs.py` fails if a fresh `--json` run differs from it,
+so the gaps quoted above cannot drift away from the committed CSVs.
 
 R and Python agree to machine precision. Stata agrees to `4.6e-8` on the estimates, `7.4e-9`
 absolute on the SEs and `1.1e-6` on the p-values: inside the `aligned` tolerance, not `bit-exact`.
 The cause of that residual was not investigated. Its size is what optimiser-tolerance differences
 between two implementations of one estimator usually look like — but that is a guess from the
-magnitude; establish it before relying on it, and write it down here.
+magnitude; establish it before relying on it, and write it down here. (For what a traced cause looks
+like, see the row-level register in StatsPAI's
+[R/Stata parity tolerance registry](https://brycewang-stanford.github.io/StatsPAI/dev/r_parity_tolerances/),
+where gaps of this size are tied to a named stopping rule of the reference implementation.)
 
 ## Reproduce
 

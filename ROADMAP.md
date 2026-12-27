@@ -5,7 +5,7 @@ v1.0 ✅ Triple-implementation crosscheck engine + Callaway & Sant'Anna (2021) r
 v1.1 ✅ pip-installable package (`econ-crosscheck` / `econ-report` CLIs) + GitHub Actions CI (positive & negative smoke tests)
 v1.2 ✅ **`report/`** — unified regression-table exporter: LaTeX / Word three-line (booktabs) tables, PNG preview — one command from estimates to submission-ready table; **published to PyPI as `econworkbench` 1.2.0**
 
-v2.0 ✅ **`design/`** — the reviewer checklist, executable: cluster-count lint (FLAG <30 / WARN <50 → wild cluster bootstrap), staggered-DiD detection (FLAG TWFE under staggered adoption → CS/SA estimators), pre-trend pre-flight (individual + joint chi2 + monotone drift) — every finding carries the fix and the citation; `econ-design` CLI; published as 2.0.0
+v2.0 ✅ **`design/`** — the reviewer checklist, executable: cluster-count lint (FLAG <30 / WARN <50 → wild cluster bootstrap), staggered-DiD detection (FLAG TWFE under staggered adoption → CS/SA estimators), pre-trend pre-flight (individual + covariance-free "joint" chi2 + monotone drift) — every finding carries the fix and the citation; `econ-design` CLI; published as 2.0.0
 v2.1 ⏸️ (deferred) **`lit/`** — NBER / SSRN / RePEc search wrappers. Deferred 2026-09-11: personal workflow covered by MCPs (arxiv for methods, CNKI/NCPSSD for Chinese lit, web search for NBER/SSRN). Revisit only if product users ask for a built-in lit module.
 v2.2 **`data/`** — CFPS / CHFS ingestion pipelines (pipes only, never the data — respect licenses)
 

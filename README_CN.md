@@ -32,7 +32,7 @@ flowchart TD
 | `design/` | `econ-design` | 解读系数之前先给研究设计做 lint：聚类太少、交叠 DID 用 TWFE、预趋势 | v2.0 |
 | `pipeline/` | `econ-pipeline` | spec2paper 编排器：卡片进、referee-ready 初稿出——两道人签名门控、失败停机、CI 模式 | v4.0 |
 
-所有 CLI 的退出码：通过 0，FAIL / FLAG / 停机 1，2 表示根本没跑起来（调用方式不对、输入读不了）。任何一个模块都可以直接接进 CI、Makefile 或 SDD 流水线当发布门用。
+所有 CLI 的退出码：通过 0；FAIL / FLAG / 停机是 1，读不了输入也是 1；`econ-design`（以及所有 CLI 里的 argparse）用 2 表示"根本没跑起来"。只要非零，意思都是"别往下走"——任何一个模块都可以直接接进 CI、Makefile 或 SDD 流水线当发布门用。
 
 ---
 
@@ -215,9 +215,11 @@ panel_final.csv            1740 rows x 7 cols
 
 `econ-crosscheck --json` 把同一份判定输出成一个 JSON 文档——每个值、每个差值、容差、没被比较的 term——给程序读，退出码不变。文本输出里，每条汇总行带上该配对的最大差值（`max d_coef 4.6e-8, d_se/se 3.2e-7, d_p 1.1e-6`）。
 
+这不同于通行的 `atol + rtol·|参考值|` 检验（如 `numpy.testing.assert_allclose`）。系数容差是绝对值，因此和变量的量纲有关：系数在几千的量级时，1e-6 相当于相对容差 1e-9；系数在 1e-7 附近时，差一倍也能通过。请先做缩放，或者按你的单位传入合适的容差。
+
 ## 示例
 
-- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) —— Callaway & Sant'Anna (2021) 三语言复现。对仓库里提交的结果 CSV：R↔Python 全部 8 个量 `bit-exact`（最大 Δ 3.7e-14），R↔Stata `aligned`（Δestimate 最大 4.6e-8、ΔSE 7.4e-9、Δp 1.1e-6），三者的简单聚合 ATT 均为 −0.0399513。7 个处理后 group-time ATT 与 [`did` 包教程](https://bcallaway11.github.io/did/articles/did-basics.html)里的表在 4 位小数上一致。哪些查了、哪些没查：[`examples/cs2021_mpdta/README.md`](examples/cs2021_mpdta/README.md)。
+- [`examples/cs2021_mpdta/`](examples/cs2021_mpdta/) —— Callaway & Sant'Anna (2021) 三语言复现。对仓库里提交的结果 CSV：R↔Python 全部 8 个量 `bit-exact`（最大 Δ 3.7e-14），R↔Stata `aligned`（Δestimate 最大 4.6e-8、ΔSE 7.4e-9、Δp 1.1e-6），三者的简单聚合 ATT 均为 −0.0399513。7 个处理后 group-time ATT 与 [`did` 包教程](https://bcallaway11.github.io/did/articles/did-basics.html)里的表在 4 位小数上一致。完整判定以 [`verdict.json`](examples/cs2021_mpdta/verdict.json) 的形式提交在仓库里，有测试保证它和重新跑的结果一致。哪些查了、哪些没查：[`examples/cs2021_mpdta/README.md`](examples/cs2021_mpdta/README.md)。
 - [`examples/bai_perron_breakpoints/`](examples/bai_perron_breakpoints/) —— 手写精确 DP vs `strucchange`：对拍本身抓出两个真 bug 后 PASS (bit-exact)。
 - [`examples/design_demo/`](examples/design_demo/) —— 坏研究踩中全部三条 lint 规则；好研究返回 CLEAN。
 - [`examples/pipeline_demo/`](examples/pipeline_demo/) —— 可跑的流水线卡片 + CI 模板。真实运行全程实录：[docs/showcase.md](docs/showcase.md)。
@@ -233,10 +235,10 @@ panel_final.csv            1740 rows x 7 cols
 
 哪些真的验证过、怎么验证的（数字对应 `CHANGELOG.md` 里 `Unreleased` 的状态）：
 
-- **单元测试**：`tests/` 共 105 个 pytest 测试——crosscheck 的判定规则与 term 集合处理、三条 lint 规则与 χ² 临界值（用数值积分出的卡方分布核对）、流水线的两道门控、状态落盘与续跑、三重审查，以及把表渲染到临时目录。仓库克隆下来直接 `pytest` 即可；其中 75 个只依赖标准库加 `pyyaml`，另外 30 个需要 `pandas` / `python-docx` / `matplotlib`，缺的时候会跳过并写明原因。
+- **单元测试**：`tests/` 共 110 个 pytest 测试——crosscheck 的判定规则与 term 集合处理、三条 lint 规则与 χ² 临界值（用数值积分出的卡方分布核对）、流水线的两道门控、状态落盘与续跑、三重审查、把表渲染到临时目录，以及文档自己的说法（退出码、容差默认值、提交在仓库里的示例判定和表格）。仓库克隆下来直接 `pytest` 即可；其中 79 个只依赖标准库加 `pyyaml`，另外 31 个需要 `pandas` / `python-docx` / `matplotlib`，缺的时候会跳过并写明原因。
 - **CI**（`.github/workflows/ci.yml`）：ubuntu-latest，Python 3.10 与 3.12——先对提交的示例 CSV 跑冒烟步骤，再跑 `pytest`。冒烟步骤重新评判的是 `examples/cs2021_mpdta/*_results.csv`，**不会**重跑估计程序（`cs_r.R` / `cs_py.py` / `cs_stata.do` 需要 R + `did`、Python + StatsPAI、Stata + `csdid`）；`examples/bai_perron_breakpoints` 在 CI 里完全没有跑到。
 - **本地验证过的环境**：只有 Windows + Python 3.14。没测过：macOS、Python 3.9 / 3.11 / 3.13，以及在 Word / WPS 写出来的文档上跑 `format_check`（测试里的 `.docx` 是用 `python-docx` 生成的）。
-- **已知局限**：PNG 预览用的是 matplotlib 的默认字体，标题或 term 名里的中文会显示成空方框（`.tex` 和 `.docx` 输出不受影响）。`econ-report` 会转义 term 名和模型名里的 LaTeX 特殊字符；`--title` 原样插入，里面的 `&`、`%`、`_`、`#` 需要你自己转义。
+- **已知局限**：PNG 预览用 matplotlib 的默认字体，外加本机装有的第一个中日韩字体（Microsoft YaHei、SimSun、PingFang、Noto CJK……）；没有这类字体时，标题或 term 名里的中文会显示成空方框（`.tex` 和 `.docx` 输出不受影响）。`econ-report` 会转义 term 名和模型名里的 LaTeX 特殊字符；`--title` 原样插入，里面的 `&`、`%`、`_`、`#` 需要你自己转义。
 
 ## 相关工作
 
