@@ -427,6 +427,9 @@ def main(argv=None):
     if not args:
         print(__doc__)
         return 1
+    if args[0] in ("-h", "--help"):                       # same text as with no arguments, but exit 0 (asked for it)
+        print(__doc__)
+        return 0
     ci = "--ci" in args
     if ci:
         args = [a for a in args if a != "--ci"]

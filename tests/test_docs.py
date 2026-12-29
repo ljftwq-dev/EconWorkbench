@@ -43,6 +43,7 @@ def test_exit_codes_follow_the_documented_rule(tmp_path, root):
     assert exit_code("report", good, str(wide), "--out", str(tmp_path / "t"), "--format", "tex") == 1
     assert exit_code("report", "--nope") == 2
     assert exit_code("pipeline") == 1  # no card
+    assert exit_code("pipeline", "--help") == 0  # usage
     assert exit_code("pipeline", str(tmp_path / "nope.md")) == 1  # [FATAL] cannot read card
     assert exit_code("pipeline", card) == 1  # halted at gate0
     assert exit_code("pipeline", card, "--ci") == 0  # a gate waiting for a signature is green in CI
