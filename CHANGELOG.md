@@ -6,8 +6,12 @@ Versions are not bumped here — a release is the author's call.
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-29
+
 ### Added
 
+- `econ-pipeline -h` / `--help` prints the usage text and exits 0 (before: it tried to read a card named
+  `--help` and exited 1). The other three CLIs already took `--help` through argparse.
 - `tests/` — a pytest suite (was: no unit tests, CI smoke steps only). It covers the crosscheck grading rules
   and term-set handling, the three design-lint rules and the chi-square critical values (checked against a
   numerically integrated chi-square), the pipeline's gates, persisted state, resume logic and three audits,
