@@ -1,6 +1,6 @@
 {
  "tool": "econ-crosscheck",
- "version": "4.0.0",
+ "version": "4.1.0",
  "tolerances": {
   "tol_coef": 1e-06,
   "tol_se": 0.0001,
